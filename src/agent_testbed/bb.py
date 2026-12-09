@@ -1,5 +1,6 @@
 """Bounded BB HTTP adapter. No live endpoint or evaluation is contacted by default."""
 
+import hashlib
 import json
 import re
 import time
@@ -13,18 +14,23 @@ from pydantic import BaseModel, SecretStr, ValidationError
 from agent_testbed.bb_contracts import (
     BB_SOURCE_COMMIT,
     BBActivity,
+    BBArtifact,
+    BBCall,
     BBCapabilities,
     BBCoordination,
     BBHandle,
     BBLifecycle,
     BBObservation,
+    BBUsage,
 )
 from agent_testbed.io import (
+    MAX_FILE_BYTES,
     TestbedError,
     digest,
     ensure_json,
     read_json,
     write_json_new,
+    write_new,
 )
 from agent_testbed.processes import controller_lock
 
@@ -138,6 +144,39 @@ class BBClient:
 
     def board_data(self, board_id: str, path: str) -> Any:
         return self.data("GET", f"b/{_id(board_id, board=True)}/api/{path}")[0]
+
+    def pages(
+        self, board_id: str, resource: Literal["artifacts", "usage/calls"]
+    ) -> list[dict[str, Any]]:
+        records: list[dict[str, Any]] = []
+        seen = set()
+        limit = 200
+        for page in range(50):
+            data, headers = self.data(
+                "GET",
+                f"b/{_id(board_id, board=True)}/api/{resource}",
+                params={"limit": limit, "offset": page * limit},
+            )
+            if not isinstance(data, list) or len(data) > limit:
+                raise BBError("BB pagination response is not a bounded array")
+            for record in data:
+                if not isinstance(record, dict) or not isinstance(record.get("id"), str):
+                    raise BBError("BB page contains a record without identity")
+                if record["id"] in seen:
+                    raise BBError("BB pagination changed or contains duplicate identities")
+                seen.add(record["id"])
+                records.append(record)
+            total = headers.get("X-Total-Count")
+            if total is not None:
+                if not total.isdigit() or int(total) < len(records):
+                    raise BBError("BB pagination total is inconsistent")
+                if len(records) == int(total):
+                    return records
+            if len(data) < limit:
+                if total is not None and int(total) != len(records):
+                    raise BBError("BB pagination ended before the reported total")
+                return records
+        raise BBError("BB pagination exceeded the configured page bound")
 
 
 class BBHttpAdapter:
@@ -366,3 +405,86 @@ class BBHttpAdapter:
             "termination_confirmed": False,
             "reason": "BB activity does not prove all remote resources or model requests stopped",
         }
+
+    def usage(self, handle: BBHandle) -> dict[str, Any]:
+        board_id = self._scope(handle)
+        usage = self._model(BBUsage, self.client.board_data(board_id, "usage"))
+        return usage.normalized()
+
+    def calls(self, handle: BBHandle) -> list[BBCall]:
+        return [
+            self._model(BBCall, data)
+            for data in self.client.pages(self._scope(handle), "usage/calls")
+        ]
+
+    def artifacts(self, handle: BBHandle) -> list[BBArtifact]:
+        return [
+            self._model(BBArtifact, data)
+            for data in self.client.pages(self._scope(handle), "artifacts")
+        ]
+
+    def collect(self, handle: BBHandle, target: Path) -> Path:
+        """Preserve verified raw artifacts; never execute/extract archives or use server paths."""
+        before = self.poll(handle)
+        if not before.observed_quiescent or before.lifecycle.status in {"running", "reviewing"}:
+            raise BBError(
+                "Project must be observably quiescent before collecting a stable delivery"
+            )
+        board_id = self._scope(handle)
+        records = []
+        total_bytes = 0
+        artifacts = self.artifacts(handle)
+        for artifact in artifacts:
+            if artifact.size > MAX_FILE_BYTES or total_bytes + artifact.size > 100 * 1024 * 1024:
+                raise BBError("BB artifacts exceed collection limits")
+            content, _ = self.client._request(
+                "GET",
+                f"b/{board_id}/api/artifacts/{_id(artifact.id)}/download",
+                max_bytes=MAX_FILE_BYTES,
+            )
+            if (
+                len(content) != artifact.size
+                or hashlib.sha256(content).hexdigest() != artifact.sha256
+            ):
+                raise BBError("BB artifact size or SHA-256 does not match its metadata")
+            name = artifact.id + (".tar.gz" if artifact.kind == "snapshot" else ".bin")
+            write_new(target / "artifacts" / name, content)
+            total_bytes += len(content)
+            records.append(
+                {
+                    "id": artifact.id,
+                    "kind": artifact.kind,
+                    "size": artifact.size,
+                    "sha256": artifact.sha256,
+                    "file": f"artifacts/{name}",
+                }
+            )
+        usage = self.usage(handle)
+        calls = [call.model_dump() for call in self.calls(handle)]
+        after_artifacts = self.artifacts(handle)
+        original_ids = sorted((a.id, a.kind, a.size, a.sha256) for a in artifacts)
+        observed_ids = sorted((a.id, a.kind, a.size, a.sha256) for a in after_artifacts)
+        if original_ids != observed_ids:
+            raise BBError("BB artifact inventory changed; no stable manifest was published")
+        after = self.poll(handle)
+        if (
+            after.lifecycle.version != before.lifecycle.version
+            or after.lifecycle.status != before.lifecycle.status
+            or not after.observed_quiescent
+        ):
+            raise BBError("BB project changed while collecting; no stable manifest was published")
+        manifest = target / "manifest.json"
+        write_json_new(
+            manifest,
+            {
+                "handle": handle.model_dump(),
+                "artifacts": records,
+                "self_reported_success": before.self_reported_success,
+                "external_score": None,
+                "cleanup_status": "unknown",
+                "snapshot_consistency": "observed_before_and_after_not_atomic_server_snapshot",
+                "usage": usage,
+                "model_calls": calls,
+            },
+        )
+        return manifest

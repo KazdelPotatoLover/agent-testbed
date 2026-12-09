@@ -1,0 +1,71 @@
+{
+  "source_commit": "c477e906aabe5e24bac32ebd9f1918e83aca8881",
+  "verified_at": "2026-11-17",
+  "evidence": "local source review, synthetic HTTP fixtures; no live BB verification",
+  "files": [
+    {
+      "path": "bizlogic/server/front.go",
+      "sha256": "dbd7868809c84960a4af7fffdf4c801b8a2fec564d0692611ee411be7882617e"
+    },
+    {
+      "path": "bizlogic/server/server.go",
+      "sha256": "b946d7f09988aa195fb70b4f59bd247ea00658cf280b4adca3337772b2cdfaa3"
+    },
+    {
+      "path": "bizlogic/boards/registry.go",
+      "sha256": "e367cbb82f14c2b6c50945e02dad07c220046866d1558fc56b755c03309b7f50"
+    },
+    {
+      "path": "bizlogic/board/project_lifecycle_handlers.go",
+      "sha256": "557fc4fa47569da7e528c06693adfd790cea090d19b57494fce83739a08d5788"
+    },
+    {
+      "path": "bizlogic/board/project_lifecycle.go",
+      "sha256": "cd49774848138562069d04b120686c233496f888b92a6051390d4380ff6b1e2a"
+    },
+    {
+      "path": "bizlogic/runtime/project_lifecycle.go",
+      "sha256": "dc756aba377fb7b560953e87cdb857a41eff73b8b318472db90d036ad6dbd6c2"
+    },
+    {
+      "path": "bizlogic/runtime/handlers.go",
+      "sha256": "505bdaab3abd6b342a2616ac1a6ef5bdb7e9d24bc0fcce32c362e442c7dbd2e5"
+    },
+    {
+      "path": "bizlogic/runtime/activity.go",
+      "sha256": "bb734f9b357f74369d874231293477ead251b743afbeb388cb43e089a1b70aec"
+    },
+    {
+      "path": "bizlogic/runtime/coordination.go",
+      "sha256": "2770eaba5826cd742247fbc296ee41af0c7075cd7b44622aba12e3ca9f430427"
+    },
+    {
+      "path": "bizlogic/gateway/commander.go",
+      "sha256": "52bb5c424c97e1ef21fdcd5db90a48f3c846e5a4d6875502c3f1ad4a0426d2c1"
+    },
+    {
+      "path": "bizlogic/board/project_usage.go",
+      "sha256": "e390cb8e1a01e9f943bf64844912c6c3c337813d1b83b123131bc1988e7d6fff"
+    },
+    {
+      "path": "bizlogic/usage/meter.go",
+      "sha256": "26ed6dcf82613120eddb98b16b045c980c72995d48d7004251ee1229280e41fc"
+    },
+    {
+      "path": "bizlogic/runtime/artifact_handlers.go",
+      "sha256": "2dc818cd59bc4d738df985a21b5708bdcaa1dbd873a96a1c4600c29a6bcf0c46"
+    },
+    {
+      "path": "bizlogic/artifact/artifact.go",
+      "sha256": "a2f49309d3fbc0eeebfdfa9f90b82dd4aca901bdcacd06d4962b18e896343c02"
+    },
+    {
+      "path": "fxpkg/restful/response.go",
+      "sha256": "d047262e9d2a9a4ea1344c52ecbb5ba417c6e60edb4062b9aa624ec164e138d7"
+    },
+    {
+      "path": "fxpkg/restful/code.go",
+      "sha256": "0def0f40d8c36d1608b5f2a6fc2e994c25ba3982c2fcab647060f6b7cd3fe169"
+    }
+  ]
+}
