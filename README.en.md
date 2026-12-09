@@ -21,8 +21,8 @@
 
 </div>
 
-> **Project status · Runnable M2 local reliability workflow**
-> Two synthetic tasks and two deterministic mock systems now execute through Inspect, receive independent scores, and persist SQLite run state with pause, cancel, orphan-worker reconnection and idempotent recovery. No real models or BB services are called. Docker isolation, real budget admission and production integration remain unfinished.
+> **Project status · The offline multi-agent benchmark matrix is runnable**
+> Six tasks cover parallel work, handoff, and failure recovery. Two simulated execution paths produce an independently graded report for all 36 runs. CrewAI has passed a loopback model probe, and the pinned BB build has passed a no-model draft confirmation and cancellation probe. The live comparison still depends on BB task-tool access and verified remote termination.
 
 ## Quick start (no real model calls)
 
@@ -37,9 +37,12 @@ uv run agent-eval run experiments/smoke-mock.yaml
 
 Expected: four completed runs; `mock-pass` passes both tasks, `mock-wrong-answer` fails both, and real model requests/tokens are zero. The CLI prints the report path. This validates engineering, not real Agent capability.
 
+- [Six-task benchmark and integration probes (Chinese)](<docs/benchmark-quickstart.md>)
 - [M2 usage and limitations (Chinese)](<docs/quickstart.md>)
 - [Inspect compatibility results (Chinese)](<docs/compatibility/inspect-m0.md>)
-- [Detailed development plan (Chinese)](<docs/development-plan.md>)
+- [Linux namespace verification (Chinese)](<docs/compatibility/linux-namespace.md>)
+- [BB HTTP contracts and limitations (Chinese)](<docs/compatibility/bb-http.md>)
+- [Multi-agent benchmark development plan (Chinese)](<docs/benchmark-development-plan.md>)
 
 ---
 
@@ -47,17 +50,17 @@ Expected: four completed runs; `mock-pass` passes both tasks, `mock-wrong-answer
 
 ## 📖 Overview
 
-**Agent Testbed** is a unified evaluation framework for agent systems. It is designed to evaluate single-agent, planner–worker, shared-memory, blackboard-based, and autonomous multi-agent architectures under consistent tasks, tool capabilities, and resource constraints.
+**Agent Testbed** is a reproducible benchmark for multi-agent frameworks. The first release compares BB and CrewAI on the same tasks, model, tools, and per-task deadline. Each framework uses its native orchestration.
 
 From **task execution → resource accounting → independent grading → comparison reports**, Agent Testbed connects the experiment into a traceable chain of evidence, helping researchers and engineering teams answer:
 
-> **Which agent architecture works best for which tasks, and at what cost?**
+> **Which multi-agent framework works best for each type of collaboration task, and at what cost?**
 
 Additional collaborators, shared memory, and verification stages can improve quality while introducing more calls, waiting time, and failure paths. Agent Testbed makes these trade-offs observable within the same experimental framework.
 
 | Your question | The evaluation approach |
 | :--- | :--- |
-| **Which architecture should we choose?** | Compare single agents, centralized delegation, and autonomous collaboration on the same tasks and resource conditions. |
+| **Which framework should we choose?** | Compare parallel work, cross-role handoff, and recovery under common conditions. |
 | **Which mechanisms make a difference?** | Use ablation studies to investigate shared memory, independent verification, and scheduling strategies. |
 | **Is the new version actually better?** | Track quality, cost, and latency changes across models, prompts, and implementations. |
 | **Was the task really completed?** | Independently verify structured answers, delivered files, and observable environment state. |
@@ -74,7 +77,7 @@ Additional collaborators, shared memory, and verification stages can improve qua
 <td width="50%" valign="top">
 <h3>🔌 Multiple architectures, one protocol</h3>
 <p>Connect systems through <strong>Python / CLI / HTTP</strong> adapters while preserving their planning, tool loops, and collaboration logic.</p>
-<p>Evaluate single-agent and multi-agent systems as complete units.</p>
+<p>Evaluate each framework configuration as a complete unit.</p>
 </td>
 <td width="50%" valign="top">
 <h3>🧪 Configuration-driven comparisons</h3>
@@ -120,7 +123,7 @@ The design combines an **established evaluation backend, a thin control layer, a
 
 ### 🤖 One System, One Run Budget
 
-One run represents **one task × one system configuration × one repetition**. Planning, execution, verification, context summarization, and retry calls all belong to the same run identity and budget. This gives single-agent and multi-agent systems a consistent unit of comparison.
+One run represents **one task × one framework configuration × one repetition**. Planning, execution, verification, context summarization, and retry calls share one run identity. The first release enforces a common time limit and records verifiable model usage.
 
 ### 🔍 Public Tasks, Independent Grading
 

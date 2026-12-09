@@ -1,6 +1,6 @@
 # Inspect M0 兼容性记录
 
-日期：2026-11-17（M2 本地验证更新）。**结论：Inspect 支持当前受信任 mock 闭环；M2 本地可靠性已经验证，Docker 强隔离和远程系统仍未通过验收。**
+日期：2026-11-17（M2 namespace 与 M3 契约更新）。**结论：本地可靠性与可选 bubblewrap 隔离已实测，BB 黑盒 HTTP 原型通过无模型契约测试；Docker 后端和真实 BB/模型仍未验收。**
 
 ## 固定环境
 
@@ -24,7 +24,7 @@ PyPI 的 Inspect 元数据声明 Python >=3.11、MIT License；项目只承诺�
 | 探针 | 状态 | 实际证据与边界 |
 |---|---|---|
 | SP01 基础执行 | 通过（M1 范围） | 两题 × 两系统形成四个 Inspect 单样本日志；solver 不调用 generate；`model_usage={}` |
-| SP02 沙箱文件/快照 | **未通过：环境阻塞** | Docker 显式探针在前置检查失败；Engine 20.10.20 低于包源码要求 24.0.6，且旧 CLI 的 `--format json` 返回字面量 `json`；尚未证明 Inspect 容器销毁前导出 |
+| SP02 沙箱文件/快照 | namespace 路径通过；Docker 阻塞 | bubblewrap 内执行 Inspect 后交付可在 namespace 销毁后冻结，canary/凭据/网络/PID/只读挂载验证通过。Docker Engine 20.10.20 仍低于要求，未绕过原检查；两者不合并计为 Docker 通过 |
 | SP03 停止语义 | 本地范围通过 | Inspect async solver 的时间限制、cleanup 回调，以及控制器 deadline、取消、TERM/KILL、同进程组子进程回收和 PID 复用拒绝已测；不覆盖脱离 session 的恶意进程、容器或远程服务 |
 | SP04 Bridge | 通过同进程 Chat Completions 子集 | OpenAI SDK 的三次连续对话被转发给本地 `mockllm`，日志记录三条 model event，TCP 禁用；不代表所有 SDK、并发角色、Responses 或远程 BB 调用完整性已验证 |
 | SP05 离线评分 | 通过（本地） | Inspect 原生日志经 `inspect_ai.score` 重评分产生新日志，原日志哈希不变；业务快照也可独立反复评分，无 Agent 重跑 |
@@ -54,7 +54,7 @@ PyPI 的 Inspect 元数据声明 Python >=3.11、MIT License；项目只承诺�
 TESTBED_DOCKER_PROBE=1 .venv/bin/pytest -q tests/test_inspect_docker.py
 ```
 
-本轮默认测试：**54 passed，1 skipped**；skip 是显式启用的 Docker 探针。M2 本地暂停/取消/恢复、孤儿 worker 接管、结果发布后的崩溃恢复、进程组清理、状态迁移及 owner fencing 均已覆盖。worker 没有 outcome 时保留 infra_error，不自动重排队。本轮静态检查通过，未调用真实模型/BB、未执行 Git 提交推送、未核验远端 CI。
+前一轮 M2 本地回归为 **54 passed，1 skipped**。本轮实现 namespace 路径及 BB 契约后，实际执行 `TESTBED_BWRAP_PROBE=1 .venv/bin/pytest -q`：**98 passed，1 skipped**（Docker）。静态检查通过；真实 BB、付费模型、Git 提交推送和远端 CI 均未执行。详细证据见 [Linux namespace](<linux-namespace.md>)、[BB HTTP](<bb-http.md>)。
 
 2026-11-16 单独启用 Docker 探针得到 **1 failed**，原因为上述环境不兼容；本轮未重跑该失败路径，也未升级、绕过或操作已有容器。
 
@@ -66,6 +66,6 @@ TESTBED_DOCKER_PROBE=1 .venv/bin/pytest -q tests/test_inspect_docker.py
 
 允许继续的范围：受信任确定性 mock、公共文件、独立评分、本地报告及单机状态控制。M2 恢复同一 attempt，并只继续尚未派发的 run；不会自动重排队失败样本。实现和边界见 [ADR-004](<../architecture-decisions/004-m2-local-worker-state.md>)。
 
-进入不可信代码前：获得合适的专用 Docker Engine 环境并重跑 SP02；完成 owner 资源管理、实际取消及私有材料不可达验证。进入 BB/付费实验前另做全调用归属、准入和远程幂等测试。
+进入通用不可信 Agent 前，仍需专用环境、资源配额和攻击面审查。bubblewrap 已完成指定 canary、挂载和网络边界的本地验证，Docker 则仍需兼容环境重跑 SP02。进入真实 BB/付费实验前要补齐输入上传/目标确认、全调用归属、准入预算和远程终止证据；当前 BB 原型不能提供这些保证。
 
 **没有把失败/未测标成通过，也没有为完成 M0 而改动共享基础设施。**

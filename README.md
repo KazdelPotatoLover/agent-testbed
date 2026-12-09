@@ -21,8 +21,8 @@
 
 </div>
 
-> **项目状态 · M2 本地可靠性闭环可运行**
-> 已实现两道合成任务、两个确定性 mock 系统、Inspect 执行、独立评分、SQLite 状态持久化、暂停、取消、孤儿 worker 接管和幂等恢复；不调用真实模型或 BB。Docker 隔离、真实预算和生产接入仍未完成。
+> **项目状态 · 多 Agent 框架基准已跑通离线矩阵**
+> 六道题覆盖并行分工、跨角色交接和失败恢复。两条模拟执行路径可完成 36 次运行并生成独立评分报告。CrewAI 已通过本地模拟模型探针，固定版本 BB 已通过无模型草稿确认和取消探针。正式双框架对照还需验证 BB 任务工具和远端终止。
 
 ## 快速开始（零真实模型调用）
 
@@ -37,9 +37,12 @@ uv run agent-eval run experiments/smoke-mock.yaml
 
 预期结果：4 次运行全部正常结束；`mock-pass` 两题通过，`mock-wrong-answer` 两题失败，真实模型请求和 token 均为 0。终端返回报告路径；这是工程验证，不是实际 Agent 能力排名。
 
+- [六题基准和联调说明](<docs/benchmark-quickstart.md>)
 - [M2 使用与边界](<docs/quickstart.md>)
 - [Inspect 兼容性实测记录](<docs/compatibility/inspect-m0.md>)
-- [详细开发方案](<docs/development-plan.md>)
+- [Linux namespace 验证与启用](<docs/compatibility/linux-namespace.md>)
+- [BB HTTP 契约与限制](<docs/compatibility/bb-http.md>)
+- [多 Agent 框架基准开发计划](<docs/benchmark-development-plan.md>)
 
 ---
 
@@ -47,17 +50,17 @@ uv run agent-eval run experiments/smoke-mock.yaml
 
 ## 📖 项目简介
 
-**Agent Testbed** 是一个面向 Agent 系统的统一评测框架，旨在让单 Agent、planner–worker、共享记忆、黑板协作和自主多 Agent 等架构，在一致的任务、工具能力和资源约束下接受评测。
+**Agent Testbed** 是一个用于比较多 Agent 框架的可复跑基准。首版以 BB 和 CrewAI 为参评对象。它们使用同一批任务、模型、工具和单题时限，并保留各自的原生协作方式。
 
 从**任务执行 → 资源计量 → 独立评分 → 对比报告**，Agent Testbed 将整个实验过程串成可追溯的证据链，帮助研究者和工程团队回答：
 
-> **什么样的 Agent 架构，适合什么样的任务，代价又是多少？**
+> **哪个多 Agent 框架更适合哪类协作任务，代价又是多少？**
 
 增加协作角色、共享记忆或核验环节，可能改善质量，也可能引入额外调用、等待与故障路径。Agent Testbed 将这些取舍放在同一套实验中观察。
 
 | 你关心的问题 | Agent Testbed 的评测方式 |
 | :--- | :--- |
-| **架构怎么选？** | 在同一任务集与资源条件下，对比单 Agent、集中式派工和自主协作。 |
+| **框架怎么选？** | 在相同条件下比较并行分工、跨角色交接和失败恢复。 |
 | **哪个机制有帮助？** | 通过消融实验，分析共享记忆、独立核验和调度策略的贡献。 |
 | **新版本真的更好吗？** | 跟踪模型、提示词和实现变化带来的质量、成本与时延差异。 |
 | **任务是否真正完成？** | 使用结构化答案、交付文件与环境状态进行独立验收。 |
@@ -74,7 +77,7 @@ uv run agent-eval run experiments/smoke-mock.yaml
 <td width="50%" valign="top">
 <h3>🔌 多架构，一套接入协议</h3>
 <p>通过 <strong>Python / CLI / HTTP</strong> 适配器连接不同系统，保留各自的规划、工具循环和协作逻辑。</p>
-<p>从单 Agent 到多 Agent，以完整系统作为统一评测单位。</p>
+<p>以各框架的完整运行配置作为统一评测单位。</p>
 </td>
 <td width="50%" valign="top">
 <h3>🧪 配置驱动，批量对照</h3>
@@ -120,7 +123,7 @@ uv run agent-eval run experiments/smoke-mock.yaml
 
 ### 🤖 整个系统，一份运行预算
 
-一次运行对应 **一个任务 × 一个系统配置 × 一次重复**。系统内部的规划、执行、核验、摘要压缩和重试调用，都归属于同一个运行标识和预算。单 Agent 与多 Agent 因此拥有一致的比较单位。
+一次运行对应 **一个任务 × 一个框架配置 × 一次重复**。系统内部的规划、执行、核验、摘要压缩和重试调用，都归属于同一个运行标识。首版统一执行时限，并记录可核实的模型用量。
 
 ### 🔍 任务公开，评分独立
 

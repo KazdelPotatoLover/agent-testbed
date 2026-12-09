@@ -1,5 +1,7 @@
 # Agent Testbed 详细开发方案
 
+> 首版开发以 [多 Agent 框架基准开发计划](benchmark-development-plan.md) 为准。下文保留早期四组评测方案及其工程验证记录。
+
 - **日期**：2026-11-16
 - **文档状态**：开发设计草案；本文不是实现完成记录，也不是付费运行授权。
 - **适用仓库**：`agent-testbed`；编写时基线为 `8baaff1`，仓库已有说明、许可证、协作规范和架构图，尚无应用代码与测试工程。
@@ -901,11 +903,17 @@ M0–M5 合计 **21–32 个有效开发日**。考虑联调风险，可按约 5
 - 控制器/worker 分离；worker 只加载公共任务和 staged 输入，不加载评分资料或提供方凭据。控制器冻结产物、持久化结果并固定历史报告的执行索引。
 - agent_error、timed_out、infra_error、cancelled 与 cleanup 独立记录；覆盖并发 claim、迁移、子进程回收、PID 复用拒绝、门控、中断和幂等恢复。
 
-实际验收：M2 本地 mock 流程 **54 passed，1 skipped**；Docker 沙箱探针仍因宿主版本阻塞。本轮完成本地可靠性部分，**整个 M2 的容器安全隔离验收仍未完成**。
+上一轮本地可靠性验收为 54 passed、1 skipped。本轮增加可选 bubblewrap 路径和 BB 契约测试，显式开启 namespace 的完整回归为 **98 passed、1 skipped（Docker）**。
 
-原门槛中与本地控制器对应的部分已验证；sandbox 销毁前导出、远程取消、私有资料不可达、脱离 session 的恶意进程控制和 Docker 强隔离仍待专用环境验证。
+namespace 路径已验证公共资料只读、宿主 canary/凭据不可读、网络/PID 隔离、Inspect 交付保留和取消清理，见 [实测记录](<compatibility/linux-namespace.md>)。Docker 后端仍因宿主版本阻塞；cgroup 配额、通用恶意 Agent 与远程资源终止未验收，不宣称整个生产隔离目标完成。
 
 ### 15.5 M3：接入系统而不改核心
+
+本轮前置交付：固定 BB 源码 `c477e906aabe5e24bac32ebd9f1918e83aca8881`，实现独立 HTTP 客户端和 commander/concerto 共用黑盒原型，覆盖版本核对、状态映射、版本化取消、用量归一化、调用/产物分页、哈希下载和创建意图防重复。全部使用合成 MockTransport fixture 验证，见 [接入契约及源码证据](<compatibility/bb-http.md>)。
+
+仍待完成：公共资料上传与冻结目标映射、自动启动与恢复的完整 adapter 协议、单 Agent/CLI 接入、真实专用实例联调和模型预算准入。当前原型未接入实验 runner，不宣称 M3 完成。
+
+原定交付：
 
 - 单 Agent 通过 PythonAdapter 接入固定工具与模型配置。
 - BBHttpAdapter 共用 commander/concerto 路径，完成状态、产物、取消与用量映射。

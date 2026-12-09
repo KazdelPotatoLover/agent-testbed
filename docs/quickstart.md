@@ -1,5 +1,7 @@
 # M2 使用说明与已知边界
 
+> 本页记录原有 Inspect mock 流程。六题多 Agent 框架基准和原生联调探针见 [框架基准使用说明](benchmark-quickstart.md)。
+
 日期：2026-11-17。当前交付是一个**仅运行受信任确定性 mock 的本地可靠性闭环**，不是生产 Agent 评测服务。开发路线见 [详细方案](<development-plan.md>)，实测环境见 [兼容性记录](<compatibility/inspect-m0.md>)。
 
 ## 1. 安装
@@ -40,6 +42,14 @@ CLI 输出 JSON，包含新实验目录和 Markdown 报告路径。每次 `run` 
 四个运行都自报成功、都正常执行结束；独立评分应给出 **2 passed / 2 failed**。错误 mock 不会被重试到答对。模型费用只表示真实模型调用为零，不包含主机和开发时间。
 
 这是原始五题计划中 T001/T003 的 M1 精简 fixture，不声称五题套件或四个真实架构已接入。
+
+Linux/WSL 的非特权 namespace 可用时，可显式选择专用隔离配置：
+
+```bash
+uv run agent-eval run experiments/smoke-bwrap.yaml
+```
+
+此路径绑定独立 attempt、只读公共输入与代码，隔离网络/PID/环境；缺少 bwrap 或 namespace 失败直接记 infra_error，不回退宿主执行。详见 [namespace 实测与边界](<compatibility/linux-namespace.md>)。默认 process 配置保留兼容性，不能当作安全沙箱。
 
 ## 3. 查看、延迟评分和重评分
 
@@ -112,7 +122,7 @@ uv run agent-eval cancel output/exp-...
 - 输入材料和评分材料分别有 SHA-256，修改材料必须同步修订哈希与版本。
 - mock 只读取已经 stage 的公共输入，评分材料不会复制进该输入目录。
 - 默认评分文件是**公开的合成测试答案**，见 [grading.yaml](<../tests/fixtures/grading/smoke-m1/grading.yaml>)；它不适用于私有保留题。
-- mock 在独立进程中运行，与控制器仍是同一 OS 用户。虽然没有向它传入评分资料和模型凭据，恶意代码仍可能读取宿主文件。当前进程隔离不能代替 Docker/OS 安全边界，不允许引入真正私有答案或不可信 Agent。
+- 默认 process 模式与控制器是同一 OS 用户，不能防止恶意代码读取宿主文件。可选 bubblewrap 已验证指定的挂载、凭据、网络与 PID 边界；尚无 cgroup 配额或通用恶意代码验收。当前两种模式都只允许受信任 mock，不引入真实保密答案。
 - JSON schema 禁止外部引用，防止校验阶段隐式联网；YAML 禁止重复键和任意对象构造。
 - task 文件中的 `fixture_driver` 是已注册 mock 计算逻辑，不是通用 Agent 插件入口。
 
@@ -133,15 +143,24 @@ TESTBED_DOCKER_PROBE=1 uv run pytest -q tests/test_inspect_docker.py
 
 该探针只使用已存在的镜像（默认 `python:3.12-slim-bookworm`），禁止 pull、不挂宿主目录、网络关闭，并核对自己创建的容器已清理。当前宿主 Docker 20.10.20 不满足锁定 Inspect 的 Docker Engine >=24.0.6 要求，实测失败发生在创建容器之前；没有为使测试通过而修改全局 Docker 或绕过检查。
 
+本轮显式启用 namespace 的完整回归：**98 passed、1 skipped**（Docker 探针）。默认不启用时，真实 namespace 集成用例也会明确 skip；不把 skip 当作通过。运行方式：
+
+```bash
+TESTBED_BWRAP_PROBE=1 uv run pytest -q
+uv run pytest -q tests/test_bb_contracts.py tests/test_bb_failures.py
+```
+
+BB 测试全部使用 MockTransport；客户端原型和源码证据见 [BB HTTP 契约](<compatibility/bb-http.md>)，没有默认真实服务地址或凭据。
+
 CI 配置见 [ci.yml](<../.github/workflows/ci.yml>)，只进行无模型检查和演示。本轮没有提交推送或核验远端 CI；不能将本地测试结果当作远端通过记录。
 
 ## 8. 当前不支持
 
-- 真实模型、BB、planner-worker、HTTP/CLI 外部系统接入。
+- 在实验 runner 中执行真实模型、BB、planner-worker 或其他 HTTP/CLI 系统。BB 当前仅有独立客户端/黑盒适配原型和契约测试，尚未连接真实服务。
 - 真实预算准入、计费核对、并发实验。
 - 生产隔离、保密评分存储、真实业务数据。
 - HTML 报告、统计显著性分析、公开 Benchmark 批量接入。
 
-当前已支持本地 mock 的暂停、取消、恢复和状态持久化；仍不支持远程幂等启动、BB 取消、Docker 资源回收或任意 Agent 推理状态恢复。
+当前已支持本地 mock 的 process/bubblewrap 执行、暂停、取消、恢复和状态持久化。BB 客户端可表达版本化取消请求，但不能证明远端终止，也没有接入 runner 的取消链路；Docker 回收、远程幂等启动和任意 Agent 内存恢复仍未验证。
 
 相应配置会被拒绝，不会自动切真实模型、偷偷增加预算或降低能力等级。
