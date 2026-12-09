@@ -42,6 +42,7 @@ testpaths = ["tests"]
 addopts = "-ra --disable-socket --allow-unix-socket"
 markers = [
   "requires_docker: needs an explicitly available Docker daemon",
+  "requires_bwrap: opt-in Linux user/PID/network namespace integration",
   "paid: requires separate authorization; excluded from the offline workflow",
 ]
 

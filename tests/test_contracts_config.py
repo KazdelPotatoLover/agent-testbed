@@ -19,6 +19,7 @@ def test_config_and_stable_matrix(config_path: Path) -> None:
     assert len(first) == len({run.run_id for run in first}) == 4
     assert first != loaded.matrix("experiment-b")
     assert loaded.summary()["model_token_budget"] == 0
+    assert loaded.fingerprint == "64bfdd8eb6b0a9f405306da1be269c9c93733fe9bea8e90472baacf35e97d000"
 
 
 @pytest.mark.parametrize("field,value", [("model_profile", "openai/model"), ("backend", "other")])

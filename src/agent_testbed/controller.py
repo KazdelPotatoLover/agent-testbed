@@ -33,6 +33,7 @@ from agent_testbed.processes import (
     process_identity,
     stop_group,
 )
+from agent_testbed.sandbox import bubblewrap_command
 from agent_testbed.state import StateStore
 from agent_testbed.storage import freeze_outputs, stage_inputs, verify_snapshot
 
@@ -50,6 +51,7 @@ def run_experiment(config_path: Path, output_root: Path, *, score: bool = True) 
             "config_hash": loaded.fingerprint,
             "config_path": str(config_path.resolve()),
             "protocol": "gated-worker-v2",
+            "sandbox": loaded.config.execution.sandbox,
             "created_at": now(),
             "suite": loaded.suite.model_dump(),
             "systems": loaded.config.systems,
@@ -74,6 +76,7 @@ def run_experiment(config_path: Path, output_root: Path, *, score: bool = True) 
                 "agent_testbed": importlib.metadata.version("agent-testbed"),
                 "mode": "trusted_mock_only",
                 "protocol": bundle["protocol"],
+                "sandbox": loaded.config.execution.sandbox,
                 "network_guard": "python_socket_guard_not_security_sandbox",
             },
         )
@@ -175,6 +178,8 @@ def _run_worker(
         str(attempt / "request.json"),
     ]
     try:
+        if store.bundle().get("sandbox") == "bubblewrap":
+            command, environment = bubblewrap_command(command, attempt, environment)
         with (attempt / "worker.log").open("xb") as log:
             process = subprocess.Popen(
                 command,
@@ -185,7 +190,7 @@ def _run_worker(
                 env=environment,
                 start_new_session=True,
             )
-    except OSError as exc:
+    except (OSError, TestbedError) as exc:
         store.stop(claim, "infra_error")
         _collect(root, store, claim, error=f"Worker launch failed: {exc}")
         return
@@ -206,10 +211,17 @@ def _run_worker(
     try:
         store.register_worker(claim, identity, time.time() + request.wall_time_seconds)
         assert process.stdin is not None
-        if store.mode() != "cancelled":
-            process.stdin.write(b"G")
-            process.stdin.flush()
-        process.stdin.close()
+        try:
+            if store.mode() != "cancelled":
+                process.stdin.write(b"G")
+                process.stdin.flush()
+        except BrokenPipeError:
+            store.stop(claim, "infra_error")
+        finally:
+            try:
+                process.stdin.close()
+            except BrokenPipeError:
+                pass
         _monitor(store, claim, process)
         _collect(root, store, claim)
     except BaseException:

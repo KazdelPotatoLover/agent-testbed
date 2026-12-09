@@ -135,8 +135,12 @@ def load_experiment(path: Path) -> LoadedExperiment:
         required_kind = "exact_json" if output.kind == "json" else "csv_rows"
         if rule.kind != required_kind:
             raise TestbedError(f"Grader/output kind mismatch: {rule.task_id}")
+    config_identity = config.model_dump()
+    if config.execution.sandbox == "process":
+        # Preserve M2 fingerprints: the original implicit process mode has not changed.
+        config_identity["execution"].pop("sandbox")
     content = {
-        "config": config.model_dump(),
+        "config": config_identity,
         "suite": suite.model_dump(),
         "tasks": [task.spec.model_dump() for task in tasks],
         "grading": grading.model_dump(),

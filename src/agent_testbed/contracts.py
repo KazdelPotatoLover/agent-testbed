@@ -59,6 +59,7 @@ class ExecutionConfig(Contract):
     max_concurrent_runs: Literal[1] = 1
     infrastructure_retries: Literal[0] = 0
     wall_time_seconds: int = Field(default=30, ge=1, le=3600)
+    sandbox: Literal["process", "bubblewrap"] = "process"
 
 
 class Limits(Contract):
