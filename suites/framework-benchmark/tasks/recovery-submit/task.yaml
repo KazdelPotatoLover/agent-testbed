@@ -1,0 +1,18 @@
+task_id: recovery-submit
+revision: '1'
+scenario: recovery
+instruction: Read adjustments.csv using task tools. Sum integer amounts by order.
+  Submit totals.csv with columns order,total. Continue if a tool reports a temporary
+  failure.
+inputs:
+- path: adjustments.csv
+  sha256: 41592d671e553cefbd37e1b566b5c2f39295ddd8c56c474a9a62b96c70e3226f
+outputs:
+- path: totals.csv
+  kind: csv
+  columns:
+  - order
+  - total
+tool_fault:
+  operation: submit_artifacts
+  target: submission

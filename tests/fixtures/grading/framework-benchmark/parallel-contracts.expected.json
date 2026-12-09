@@ -1,0 +1,36 @@
+{
+  "contracts": [
+    {
+      "id": "C-1",
+      "amounts": [
+        100,
+        120
+      ],
+      "sources": [
+        "contracts-a.json",
+        "contracts-b.json"
+      ],
+      "conflict": true
+    },
+    {
+      "id": "C-2",
+      "amounts": [
+        75
+      ],
+      "sources": [
+        "contracts-a.json"
+      ],
+      "conflict": false
+    },
+    {
+      "id": "C-3",
+      "amounts": [
+        40
+      ],
+      "sources": [
+        "contracts-b.json"
+      ],
+      "conflict": false
+    }
+  ]
+}

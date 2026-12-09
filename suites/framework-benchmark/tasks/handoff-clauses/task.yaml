@@ -1,0 +1,37 @@
+task_id: handoff-clauses
+revision: '1'
+scenario: handoff
+instruction: Extract a clauses.json document with a clauses array sorted by id from
+  payment-clauses.json. Preserve id and days. Hand it off for review. From the extracted
+  clauses, produce risks.csv with columns clause_id,risk and risk long_payment_term
+  for every clause strictly over 60 days. Submit both.
+inputs:
+- path: payment-clauses.json
+  sha256: d17943cd8ebf916c779c745da98c4236fe0e79e87e0d31129ce63b950e2c4900
+outputs:
+- path: clauses.json
+  kind: json
+  json_schema:
+    type: object
+    properties:
+      clauses:
+        type: array
+        items:
+          type: object
+          properties:
+            id:
+              type: string
+            days:
+              type: integer
+          required:
+          - id
+          - days
+          additionalProperties: false
+    required:
+    - clauses
+    additionalProperties: false
+- path: risks.csv
+  kind: csv
+  columns:
+  - clause_id
+  - risk

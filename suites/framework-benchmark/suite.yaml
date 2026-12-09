@@ -1,0 +1,9 @@
+suite_id: framework-benchmark
+revision: '1'
+tasks:
+- tasks/parallel-contracts/task.yaml
+- tasks/parallel-regions/task.yaml
+- tasks/handoff-clauses/task.yaml
+- tasks/handoff-ledger/task.yaml
+- tasks/recovery-read/task.yaml
+- tasks/recovery-submit/task.yaml

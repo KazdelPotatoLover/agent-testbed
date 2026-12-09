@@ -1,0 +1,18 @@
+name: framework-benchmark-offline
+suite: ../suites/framework-benchmark/suite.yaml
+grading: ../tests/fixtures/grading/framework-benchmark/grading.yaml
+systems:
+- bb
+- crewai
+repeats: 3
+system_profiles:
+  bb:
+    adapter: bb-fixture
+    version: fixture-1
+    coordination: commander
+  crewai:
+    adapter: local-fixture
+    version: fixture-1
+execution:
+  mode: offline-benchmark
+  wall_time_seconds: 10

@@ -1,0 +1,38 @@
+task_id: handoff-ledger
+revision: '1'
+scenario: handoff
+instruction: Normalize raw-ledger.csv into ledger.json containing an entries array
+  sorted by id. Each item has id (the entry identifier) and cents (integer). A major
+  unit is 100 cents and a cent unit is unchanged. Hand off the normalized ledger for
+  a review that produces anomalies.csv with columns entry,reason and reason negative_balance
+  for entries with negative cents. Submit both files.
+inputs:
+- path: raw-ledger.csv
+  sha256: 14eed46d81eb838f4ff1bdf3996f5d74de2909b4ac55e4b65cee5346897f5d94
+outputs:
+- path: ledger.json
+  kind: json
+  json_schema:
+    type: object
+    properties:
+      entries:
+        type: array
+        items:
+          type: object
+          properties:
+            id:
+              type: string
+            cents:
+              type: integer
+          required:
+          - id
+          - cents
+          additionalProperties: false
+    required:
+    - entries
+    additionalProperties: false
+- path: anomalies.csv
+  kind: csv
+  columns:
+  - entry
+  - reason

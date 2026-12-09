@@ -86,3 +86,30 @@ def test_resume_reuses_remote_board_after_confirmation_response_loss(
     assert bb["verdict"] == "passed"
     events = json.loads((Path(experiment) / bb["tool_events"]).read_text())
     assert sum(event["result"] == "accepted" for event in events) == 1
+
+
+def test_six_task_matrix_is_paired_and_reported_by_scenario(tmp_path: Path) -> None:
+    cli = CliRunner()
+    config = str(ROOT / "experiments/benchmark-offline.yaml")
+    planned = cli.invoke(app, ["dry-run", config])
+    assert planned.exit_code == 0, planned.output
+    runs = json.loads(planned.output)["runs"]
+    assert len(runs) == len({run["run_id"] for run in runs}) == 36
+    for index in range(0, len(runs), 2):
+        first, second = runs[index : index + 2]
+        assert (first["task_id"], first["repeat_index"]) == (
+            second["task_id"],
+            second["repeat_index"],
+        )
+        assert first["system_id"] == ("bb" if index % 4 == 0 else "crewai")
+        assert second["system_id"] != first["system_id"]
+
+    executed = cli.invoke(app, ["run", config, "--output", str(tmp_path)])
+    assert executed.exit_code == 0, executed.output
+    summary = Path(json.loads(executed.output)["report"]).with_suffix(".json")
+    report = json.loads(summary.read_text())
+    assert report["planned_runs"] == report["recorded_runs"] == 36
+    assert set(report["scenarios"]) == {"parallel", "handoff", "recovery"}
+    for systems in report["scenarios"].values():
+        assert set(systems) == {"bb", "crewai"}
+        assert all(stats["valid_runs"] == stats["passed"] == 6 for stats in systems.values())

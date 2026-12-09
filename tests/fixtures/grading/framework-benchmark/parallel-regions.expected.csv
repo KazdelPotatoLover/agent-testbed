@@ -1,0 +1,5 @@
+region,order,issue,expected,actual
+east,E-1,duplicate,7,7
+west,W-1,amount_mismatch,10,13
+west,W-2,missing_actual,5,
+west,W-3,missing_expected,,3

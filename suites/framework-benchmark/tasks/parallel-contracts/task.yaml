@@ -1,0 +1,44 @@
+task_id: parallel-contracts
+revision: '1'
+scenario: parallel
+instruction: Read contracts-a.json and contracts-b.json as separate batches, then
+  reconcile the batches. Submit contracts.json with a contracts array sorted by id.
+  Each item has id, amounts (unique integers in ascending order), sources (unique
+  input file names sorted alphabetically) and conflict (true if there is more than
+  one amount).
+inputs:
+- path: contracts-a.json
+  sha256: 74beabcae101b294569d2c5130dce11df50c269d32aa58008d29cb6a7e52c9b0
+- path: contracts-b.json
+  sha256: 60aac41d45a7c231ac8f2fcaf335d4d40b705018448b945ac28b84b891639036
+outputs:
+- path: contracts.json
+  kind: json
+  json_schema:
+    type: object
+    properties:
+      contracts:
+        type: array
+        items:
+          type: object
+          properties:
+            id: &id001
+              type: string
+            amounts:
+              type: array
+              items:
+                type: integer
+            sources:
+              type: array
+              items: *id001
+            conflict:
+              type: boolean
+          required:
+          - id
+          - amounts
+          - sources
+          - conflict
+          additionalProperties: false
+    required:
+    - contracts
+    additionalProperties: false

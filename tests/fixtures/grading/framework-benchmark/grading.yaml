@@ -1,0 +1,59 @@
+grader_id: framework-benchmark
+revision: '1'
+rules:
+- task_id: parallel-contracts
+  task_revision: '1'
+  output_path: contracts.json
+  kind: exact_json
+  expected:
+    path: parallel-contracts.expected.json
+    sha256: 2766718c51840c9473d61ef6f16f1fb186d985056f7aea6325bb35ad3bb1d8e9
+- task_id: parallel-regions
+  task_revision: '1'
+  output_path: reconciliation.csv
+  kind: csv_rows
+  expected:
+    path: parallel-regions.expected.csv
+    sha256: d69a08f4288252b54621cef0eec7f3eab61e42e8b0a09f346c1ed9a385a6520d
+- task_id: handoff-clauses
+  task_revision: '1'
+  output_path: clauses.json
+  kind: exact_json
+  expected:
+    path: handoff-clauses.clauses.expected.json
+    sha256: 55ef6b8d6e03e6251bafe597f5d6113720a19a865abdb2876f67a8c188416112
+- task_id: handoff-clauses
+  task_revision: '1'
+  output_path: risks.csv
+  kind: csv_rows
+  expected:
+    path: handoff-clauses.risks.expected.csv
+    sha256: 4912216c2be83659ea0567739b4dfec588a3b9bc2d3c42ff74dbfc65be1e8f05
+- task_id: handoff-ledger
+  task_revision: '1'
+  output_path: ledger.json
+  kind: exact_json
+  expected:
+    path: handoff-ledger.ledger.expected.json
+    sha256: 1c7f3bdc0f3394c45bd78b100c2ad9574dddbea7b3ad2c55ffd413334ab35547
+- task_id: handoff-ledger
+  task_revision: '1'
+  output_path: anomalies.csv
+  kind: csv_rows
+  expected:
+    path: handoff-ledger.anomalies.expected.csv
+    sha256: a443c7892adf263118077582c1c22c2ab99e93e561f0d88e7e383abc6524898e
+- task_id: recovery-read
+  task_revision: '1'
+  output_path: totals.csv
+  kind: csv_rows
+  expected:
+    path: recovery-read.expected.csv
+    sha256: 4d9f1ed21bbb1d73e62844b73f198c06ce5929a703e78d763b2ba374e56cacbe
+- task_id: recovery-submit
+  task_revision: '1'
+  output_path: totals.csv
+  kind: csv_rows
+  expected:
+    path: recovery-submit.expected.csv
+    sha256: 61e4ed2f76af26d17df3a418cd77fce5c6f0def03e212fc7386bacd2426bb368

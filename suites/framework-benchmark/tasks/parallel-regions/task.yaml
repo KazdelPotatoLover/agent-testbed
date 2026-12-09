@@ -1,0 +1,22 @@
+task_id: parallel-regions
+revision: '1'
+scenario: parallel
+instruction: Independently inspect regional order data from expected.csv and actual.csv,
+  then merge the findings. Submit reconciliation.csv with columns region,order,issue,expected,actual.
+  Emit one row per anomaly. Use duplicate for repeated keys on either side, otherwise
+  missing_actual, missing_expected, or amount_mismatch as appropriate. Sum amounts
+  on each side and leave a missing side empty.
+inputs:
+- path: expected.csv
+  sha256: 8c3c559da55a85fa0c5c8dca38031972c1c71d650452d86f965120696b9e4724
+- path: actual.csv
+  sha256: d3fc82f142ffc2953755f3a90d2294f591fdf222fd52c77b588d8ca14296dccb
+outputs:
+- path: reconciliation.csv
+  kind: csv
+  columns:
+  - region
+  - order
+  - issue
+  - expected
+  - actual
