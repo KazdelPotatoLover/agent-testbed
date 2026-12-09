@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from typing import Literal
 
-from agent_testbed.backend import execute_inspect
+from agent_testbed.benchmark_tasks import execute_fixture, open_tools
 from agent_testbed.contracts import Usage, WorkerOutcome, WorkerRequest
 from agent_testbed.io import read_json, write_json_new
 from agent_testbed.offline import offline_execution
@@ -18,6 +18,11 @@ from agent_testbed.offline import offline_execution
 def execute_attempt(request_path: Path) -> None:
     request = WorkerRequest.model_validate(read_json(request_path))
     attempt = request_path.parent
+    if request.system:
+        execute_benchmark_attempt(request, attempt)
+        return
+    from agent_testbed.backend import execute_inspect
+
     state: Literal["finished", "agent_error", "infra_error", "timed_out"] = "infra_error"
     error = None
     inspect_log = None
@@ -75,6 +80,30 @@ def execute_attempt(request_path: Path) -> None:
         inspect_log=inspect_log,
         usage=usage,
         error=error,
+    )
+    write_json_new(attempt / "worker-result.json", outcome.model_dump())
+
+
+def execute_benchmark_attempt(request: WorkerRequest, attempt: Path) -> None:
+    state: Literal["finished", "agent_error", "infra_error", "timed_out"] = "finished"
+    error = None
+    usage = None
+    assert request.system is not None
+    try:
+        execute_fixture(request, open_tools(request, attempt))
+        usage = Usage()
+    except Exception as exc:
+        state = "infra_error"
+        error = f"Offline fixture failed: {type(exc).__name__}"
+    outcome = WorkerOutcome(
+        run_id=request.run.run_id,
+        attempt_id=request.attempt_id,
+        execution_status=state,
+        inspect_log=None,
+        self_reported_success=state == "finished",
+        usage=usage,
+        error=error,
+        finished_at_epoch=time.time(),
     )
     write_json_new(attempt / "worker-result.json", outcome.model_dump())
 

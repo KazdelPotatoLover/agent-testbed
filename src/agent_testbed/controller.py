@@ -11,6 +11,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from agent_testbed.bb_benchmark import run_bb_fixture
+from agent_testbed.benchmark_tasks import collect_tools
 from agent_testbed.config import LoadedExperiment, load_experiment
 from agent_testbed.contracts import RunResult, RunSpec, TaskSpec, WorkerOutcome, WorkerRequest
 from agent_testbed.grading import score_experiment
@@ -52,6 +54,7 @@ def run_experiment(config_path: Path, output_root: Path, *, score: bool = True) 
             "config_path": str(config_path.resolve()),
             "protocol": "gated-worker-v2",
             "sandbox": loaded.config.execution.sandbox,
+            "evaluation_mode": loaded.config.execution.mode,
             "created_at": now(),
             "suite": loaded.suite.model_dump(),
             "systems": loaded.config.systems,
@@ -74,7 +77,11 @@ def run_experiment(config_path: Path, output_root: Path, *, score: bool = True) 
                 "python": platform.python_version(),
                 "inspect_ai": importlib.metadata.version("inspect-ai"),
                 "agent_testbed": importlib.metadata.version("agent-testbed"),
-                "mode": "trusted_mock_only",
+                "mode": (
+                    "trusted_mock_only"
+                    if loaded.config.execution.mode == "mock"
+                    else loaded.config.execution.mode
+                ),
                 "protocol": bundle["protocol"],
                 "sandbox": loaded.config.execution.sandbox,
                 "network_guard": "python_socket_guard_not_security_sandbox",
@@ -131,20 +138,33 @@ def _drive(root: Path, store: StateStore, loaded: LoadedExperiment) -> None:
     while claim := store.claim_next(identifier("owner")):
         attempt = _attempt_path(root, claim)
         task = tasks[claim["spec"]["task_id"]]
-        request = WorkerRequest(
-            run=RunSpec.model_validate(claim["spec"]),
-            task=task.spec,
-            attempt_id=claim["attempt_id"],
-            wall_time_seconds=loaded.config.execution.wall_time_seconds,
-        )
-        write_json_new(attempt / "request.json", request.model_dump())
+        system = loaded.config.system_profiles.get(claim["spec"]["system_id"])
         try:
             stage_inputs(task.spec, task.root, attempt / "work" / "inputs")
         except (OSError, TestbedError) as exc:
             store.stop(claim, "infra_error")
             _collect(root, store, claim, error=str(exc))
             continue
-        _run_worker(root, store, claim, request)
+        request = WorkerRequest(
+            run=RunSpec.model_validate(claim["spec"]),
+            task=task.spec,
+            attempt_id=claim["attempt_id"],
+            wall_time_seconds=loaded.config.execution.wall_time_seconds,
+            system=system,
+            deadline=time.time() + loaded.config.execution.wall_time_seconds if system else None,
+        )
+        worker_payload = request.model_dump()
+        if not system:
+            for key in ("system", "deadline"):
+                worker_payload.pop(key)
+            for key in ("scenario", "tool_fault"):
+                worker_payload["task"].pop(key)
+        write_json_new(attempt / "request.json", worker_payload)
+        if system and system.adapter == "bb-fixture":
+            if not _run_remote(root, store, claim, request):
+                break
+        else:
+            _run_worker(root, store, claim, request)
         _write_experiment_manifest(root, store)
         if store.mode() != "running":
             break
@@ -209,7 +229,8 @@ def _run_worker(
         _collect(root, store, claim, error=f"Worker registration failed: {exc}")
         return
     try:
-        store.register_worker(claim, identity, time.time() + request.wall_time_seconds)
+        deadline = request.deadline or time.time() + request.wall_time_seconds
+        store.register_worker(claim, identity, deadline)
         assert process.stdin is not None
         try:
             if store.mode() != "cancelled":
@@ -273,9 +294,31 @@ def _monitor(
 
 def _reconcile(root: Path, store: StateStore) -> None:
     for claim in store.active_claims():
+        request_path = _attempt_path(root, claim) / "request.json"
+        if request_path.is_file():
+            request = WorkerRequest.model_validate(read_json(request_path))
+            if request.system and request.system.adapter == "bb-fixture":
+                if not _run_remote(root, store, claim, request):
+                    raise TestbedError("BB attempt could not be reconciled; see experiment status")
+                continue
         _monitor(store, claim)
         _collect(root, store, claim, error="Interrupted worker has no committed outcome")
     _write_experiment_manifest(root, store)
+
+
+def _run_remote(
+    root: Path, store: StateStore, claim: dict[str, Any], request: WorkerRequest
+) -> bool:
+    attempt = _attempt_path(root, claim)
+    outcome_path = attempt / "worker-result.json"
+    try:
+        if not outcome_path.exists() and not (attempt / "result.json").exists():
+            ensure_json(outcome_path, run_bb_fixture(store, claim, request, attempt).model_dump())
+    except (OSError, TestbedError) as exc:
+        store.unknown_cleanup(claim, str(exc))
+        return False
+    _collect(root, store, claim)
+    return True
 
 
 def _collect(
@@ -301,11 +344,38 @@ def _collect(
             outcome = WorkerOutcome.model_validate(read_json(outcome_path))
             if outcome.run_id != spec.run_id or outcome.attempt_id != claim["attempt_id"]:
                 raise TestbedError("Worker outcome identity does not match the attempt")
+        request_path = attempt / "request.json"
+        request = (
+            WorkerRequest.model_validate(read_json(request_path))
+            if request_path.is_file()
+            else None
+        )
+        if request and request.system:
+            collect_tools(request, attempt)
         snapshot_path = attempt / "snapshot"
         freeze_outputs(
             task, attempt / "work" / "output", snapshot_path, spec.run_id, claim["attempt_id"]
         )
         reason = row["stop_reason"] or (outcome.execution_status if outcome else "infra_error")
+        if (
+            request
+            and request.deadline is not None
+            and outcome
+            and outcome.finished_at_epoch is not None
+            and outcome.finished_at_epoch >= request.deadline
+            and reason not in {"cancelled", "infra_error"}
+        ):
+            reason = "timed_out"
+        executed_at = (
+            request.deadline - request.wall_time_seconds
+            if request and request.deadline is not None
+            else datetime.fromisoformat(row["started_at"]).timestamp()
+        )
+        evidence_hashes = {
+            name: sha256_file(attempt / name)
+            for name in ("tool-events.json", "framework-log.json")
+            if (attempt / name).is_file()
+        }
         result = RunResult(
             run=spec,
             attempt_id=claim["attempt_id"],
@@ -314,13 +384,30 @@ def _collect(
             started_at=row["started_at"],
             finished_at=now(),
             elapsed_seconds=max(
-                0.0, time.time() - datetime.fromisoformat(row["started_at"]).timestamp()
+                0.0,
+                (
+                    outcome.finished_at_epoch
+                    if outcome and outcome.finished_at_epoch
+                    else time.time()
+                )
+                - executed_at,
             ),
             inspect_log=outcome.inspect_log if outcome else None,
             snapshot=str((snapshot_path / "manifest.json").relative_to(root)),
             usage=outcome.usage if outcome else None,
             cleanup_status="confirmed",
             error=outcome.error if outcome else error or f"Worker stopped: {reason}",
+            tool_events=(
+                str((attempt / "tool-events.json").relative_to(root))
+                if request and request.system
+                else None
+            ),
+            framework_log=(
+                str((attempt / "framework-log.json").relative_to(root))
+                if (attempt / "framework-log.json").is_file()
+                else None
+            ),
+            evidence_hashes=evidence_hashes,
         )
         ensure_json(result_path, result.model_dump())
     if (
@@ -354,9 +441,11 @@ def _write_experiment_manifest(root: Path, store: StateStore) -> None:
         "suite": bundle["suite"],
         "systems": bundle["systems"],
         "planned_runs": len(bundle["runs"]),
+        "plan": bundle["runs"],
         "tasks": bundle["tasks"],
         "results": store.result_entries(),
         "run_states": store.status()["runs"],
+        "evaluation_mode": bundle.get("evaluation_mode", "mock"),
     }
     ensure_json(root / "manifests" / f"{digest(manifest)}.json", manifest)
     path = root / "experiment.json"

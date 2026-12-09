@@ -71,6 +71,24 @@ class LoadedExperiment:
     fingerprint: str
 
     def matrix(self, experiment_id: str) -> list[RunSpec]:
+        if self.config.execution.mode == "mock":
+            rows = [
+                (task, system, repeat)
+                for task in self.tasks
+                for system in self.config.systems
+                for repeat in range(1, self.config.repeats + 1)
+            ]
+        else:
+            rows = [
+                (task, system, repeat)
+                for index, task in enumerate(self.tasks)
+                for repeat in range(1, self.config.repeats + 1)
+                for system in (
+                    self.config.systems
+                    if (index * self.config.repeats + repeat) % 2
+                    else reversed(self.config.systems)
+                )
+            ]
         return [
             RunSpec(
                 run_id="run-" + digest([experiment_id, task.spec.task_id, system, repeat])[:24],
@@ -79,9 +97,7 @@ class LoadedExperiment:
                 system_id=system,
                 repeat_index=repeat,
             )
-            for task in self.tasks
-            for system in self.config.systems
-            for repeat in range(1, self.config.repeats + 1)
+            for task, system, repeat in rows
         ]
 
     def summary(self) -> dict[str, Any]:
@@ -95,7 +111,9 @@ class LoadedExperiment:
             "planned_runs": len(self.matrix("dry-run")),
             "real_model_requests": 0,
             "model_token_budget": 0,
-            "mode": "mock-only",
+            "mode": "mock-only"
+            if self.config.execution.mode == "mock"
+            else self.config.execution.mode,
         }
 
 
@@ -108,6 +126,10 @@ def load_experiment(path: Path) -> LoadedExperiment:
     for relative in suite.tasks:
         task_path = contained_path(suite_path.parent, relative)
         task = TaskSpec.model_validate(load_yaml(task_path))
+        if config.execution.mode == "mock" and task.fixture_driver is None:
+            raise TestbedError(f"Mock task is missing fixture_driver: {task.task_id}")
+        if config.execution.mode != "mock" and task.scenario is None:
+            raise TestbedError(f"Benchmark task is missing its scenario: {task.task_id}")
         for asset in task.inputs:
             asset_path = contained_path(task_path.parent, asset.path)
             if sha256_file(asset_path) != asset.sha256:
@@ -139,10 +161,17 @@ def load_experiment(path: Path) -> LoadedExperiment:
     if config.execution.sandbox == "process":
         # Preserve M2 fingerprints: the original implicit process mode has not changed.
         config_identity["execution"].pop("sandbox")
+    task_identities = [task.spec.model_dump() for task in tasks]
+    if config.execution.mode == "mock":
+        config_identity.pop("system_profiles")
+        for identity in task_identities:
+            for key in ("scenario", "tool_fault"):
+                if identity[key] is None:
+                    identity.pop(key)
     content = {
         "config": config_identity,
         "suite": suite.model_dump(),
-        "tasks": [task.spec.model_dump() for task in tasks],
+        "tasks": task_identities,
         "grading": grading.model_dump(),
     }
     return LoadedExperiment(

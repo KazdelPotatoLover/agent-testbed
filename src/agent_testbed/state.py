@@ -204,6 +204,51 @@ class StateStore:
         with self.connection() as db:
             return dict(_owned(db, claim))
 
+    def register_remote(
+        self, claim: dict[str, Any], handle: dict[str, Any], deadline: float
+    ) -> None:
+        with self.connection(write=True) as db:
+            row = _owned(db, claim)
+            encoded = canonical(handle).decode()
+            existing = db.execute(
+                "SELECT external_id FROM resources WHERE attempt_id=? AND kind='bb-board'",
+                (claim["attempt_id"],),
+            ).fetchone()
+            if existing:
+                if existing["external_id"] != encoded or row["deadline"] != deadline:
+                    raise TestbedError(
+                        "BB recovery handle or deadline differs from its registration"
+                    )
+                return
+            if row["phase"] != "preparing":
+                raise TestbedError("Attempt was already started")
+            db.execute(
+                "INSERT INTO resources VALUES(?,?,?,?,?,?, 'active')",
+                (
+                    identifier("resource"),
+                    claim["run_id"],
+                    claim["attempt_id"],
+                    claim["owner"],
+                    "bb-board",
+                    encoded,
+                ),
+            )
+            db.execute(
+                "UPDATE attempts SET phase='running',deadline=? WHERE attempt_id=?",
+                (deadline, claim["attempt_id"]),
+            )
+            db.execute("UPDATE runs SET phase='running' WHERE run_id=?", (claim["run_id"],))
+            _event(db, "bb_registered", handle, claim["run_id"])
+
+    def remote_handle(self, claim: dict[str, Any]) -> dict[str, Any] | None:
+        with self.connection() as db:
+            _owned(db, claim)
+            resource = db.execute(
+                "SELECT external_id FROM resources WHERE attempt_id=? AND kind='bb-board'",
+                (claim["attempt_id"],),
+            ).fetchone()
+            return json.loads(resource["external_id"]) if resource else None
+
     def active_claims(self) -> list[dict[str, Any]]:
         with self.connection() as db:
             return [

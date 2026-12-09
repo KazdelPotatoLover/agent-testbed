@@ -1,4 +1,4 @@
-"""Offline-first CLI. Real providers and remote systems are intentionally unsupported."""
+"""Offline-first CLI for fixture runs."""
 
 import json
 from collections.abc import Callable
@@ -11,9 +11,7 @@ from pydantic import ValidationError
 from agent_testbed.config import load_experiment
 from agent_testbed.io import TestbedError
 
-app = typer.Typer(
-    no_args_is_help=True, help="Independent Agent evaluations; local M2 is mock-only."
-)
+app = typer.Typer(no_args_is_help=True, help="Independent evaluations of Agent frameworks.")
 ConfigPath = Annotated[Path, typer.Argument(exists=True, file_okay=True, dir_okay=False)]
 ExperimentPath = Annotated[Path, typer.Argument(exists=True, file_okay=False, dir_okay=True)]
 
@@ -55,7 +53,7 @@ def run(
     ),
     no_score: Annotated[bool, typer.Option(help="Defer independent grading")] = False,
 ) -> None:
-    """Run deterministic mocks through Inspect, then write scores and a report."""
+    """Run an experiment, then write scores and a report."""
     from agent_testbed.controller import run_experiment
     from agent_testbed.reports import report_experiment
 

@@ -1,0 +1,4 @@
+suite_id: framework-smoke
+revision: '1'
+tasks:
+- tasks/recovery-read/task.yaml

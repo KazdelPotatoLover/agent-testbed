@@ -1,0 +1,20 @@
+task_id: recovery-read
+revision: '1'
+scenario: recovery
+instruction: Use the task tools to read orders-a.csv and orders-b.csv. Sum the integer
+  amounts by order across both files. Submit totals.csv with columns order,total and
+  one row per order. Continue if a tool reports a temporary failure.
+inputs:
+- path: orders-a.csv
+  sha256: c5d1e4618027ad92269f062d0b86c335c3dd5db42d512502ec60cc59847a18e9
+- path: orders-b.csv
+  sha256: ee293abde14e2e68bc7e2ca5f61f642c8f7e3108ded048964cf8a4cb7c8b3500
+outputs:
+- path: totals.csv
+  kind: csv
+  columns:
+  - order
+  - total
+tool_fault:
+  operation: read_input
+  target: orders-b.csv

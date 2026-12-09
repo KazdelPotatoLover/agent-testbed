@@ -1,0 +1,10 @@
+grader_id: framework-smoke
+revision: '1'
+rules:
+- task_id: recovery-read
+  task_revision: '1'
+  output_path: totals.csv
+  kind: csv_rows
+  expected:
+    path: recovery-read.expected.csv
+    sha256: 4d9f1ed21bbb1d73e62844b73f198c06ce5929a703e78d763b2ba374e56cacbe

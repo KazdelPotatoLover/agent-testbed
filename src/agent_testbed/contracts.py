@@ -32,19 +32,36 @@ class OutputSpec(Contract):
         return self
 
 
+class ToolFault(Contract):
+    operation: Literal["read_input", "submit_artifacts"]
+    target: str
+
+
 class TaskSpec(Contract):
     task_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
     revision: str = Field(min_length=1)
     instruction: str = Field(min_length=1)
     inputs: list[Asset] = Field(min_length=1)
     outputs: list[OutputSpec] = Field(min_length=1)
-    fixture_driver: Literal["extract_contract", "reconcile_orders"]
+    fixture_driver: Literal["extract_contract", "reconcile_orders"] | None = None
+    scenario: Literal["parallel", "handoff", "recovery"] | None = None
+    tool_fault: ToolFault | None = None
 
     @model_validator(mode="after")
     def unique_paths(self) -> "TaskSpec":
         for paths in ([a.path for a in self.inputs], [o.path for o in self.outputs]):
             if len(paths) != len(set(paths)):
                 raise ValueError("Input and output paths must be unique")
+        if self.tool_fault:
+            if self.scenario != "recovery":
+                raise ValueError("Only recovery tasks can inject a tool fault")
+            targets = (
+                {asset.path for asset in self.inputs}
+                if self.tool_fault.operation == "read_input"
+                else {"submission"}
+            )
+            if self.tool_fault.target not in targets:
+                raise ValueError("The fault target must be a declared input or the submission")
         return self
 
 
@@ -55,7 +72,7 @@ class SuiteSpec(Contract):
 
 
 class ExecutionConfig(Contract):
-    mode: Literal["mock"] = "mock"
+    mode: Literal["mock", "offline-benchmark"] = "mock"
     max_concurrent_runs: Literal[1] = 1
     infrastructure_retries: Literal[0] = 0
     wall_time_seconds: int = Field(default=30, ge=1, le=3600)
@@ -67,11 +84,24 @@ class Limits(Contract):
     experiment_total_tokens: Literal[0] = 0
 
 
+class SystemProfile(Contract):
+    adapter: Literal["local-fixture", "bb-fixture"]
+    version: str = Field(min_length=1)
+    coordination: Literal["commander", "concerto"] | None = None
+
+    @model_validator(mode="after")
+    def check_adapter(self) -> "SystemProfile":
+        if self.adapter == "bb-fixture" and self.coordination is None:
+            raise ValueError("A BB adapter needs a coordination mode")
+        return self
+
+
 class ExperimentConfig(Contract):
     name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
     suite: str
     grading: str
-    systems: list[Literal["mock-pass", "mock-wrong-answer"]] = Field(min_length=1)
+    systems: list[str] = Field(min_length=1)
+    system_profiles: dict[str, SystemProfile] = Field(default_factory=dict)
     repeats: int = Field(default=1, ge=1, le=100)
     backend: Literal["inspect"] = "inspect"
     model_profile: None = None
@@ -84,6 +114,18 @@ class ExperimentConfig(Contract):
         if len(values) != len(set(values)):
             raise ValueError("System IDs must be unique")
         return values
+
+    @model_validator(mode="after")
+    def validate_mode(self) -> "ExperimentConfig":
+        if self.execution.mode == "mock":
+            if self.system_profiles or not set(self.systems) <= {"mock-pass", "mock-wrong-answer"}:
+                raise ValueError("Mock mode only supports the built-in mock systems")
+        else:
+            if set(self.systems) != self.system_profiles.keys():
+                raise ValueError("Every benchmark system needs exactly one frozen profile")
+            if self.execution.sandbox != "process":
+                raise ValueError("The benchmark runners currently require process execution")
+        return self
 
 
 class GradingRule(Contract):
@@ -104,7 +146,7 @@ class RunSpec(Contract):
     run_id: str
     task_id: str
     task_revision: str
-    system_id: Literal["mock-pass", "mock-wrong-answer"]
+    system_id: str
     repeat_index: int = Field(ge=1)
 
 
@@ -155,6 +197,8 @@ class WorkerRequest(Contract):
     task: TaskSpec
     attempt_id: str
     wall_time_seconds: int = Field(ge=1, le=3600)
+    system: SystemProfile | None = None
+    deadline: float | None = None
 
 
 class WorkerOutcome(Contract):
@@ -165,6 +209,7 @@ class WorkerOutcome(Contract):
     inspect_log: str | None
     usage: Usage | None
     error: str | None = None
+    finished_at_epoch: float | None = None
 
 
 class RuleResult(Contract):
