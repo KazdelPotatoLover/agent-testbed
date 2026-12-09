@@ -42,8 +42,25 @@ from agent_testbed.storage import freeze_outputs, stage_inputs, verify_snapshot
 POLL_SECONDS = 0.05
 
 
-def run_experiment(config_path: Path, output_root: Path, *, score: bool = True) -> Path:
+def _verify_model_run(loaded: LoadedExperiment, allow_model: bool) -> None:
+    profile = loaded.config.model_profile
+    if profile is None:
+        return
+    if not allow_model:
+        raise TestbedError("Model runs require explicit --allow-model")
+    if any(system.adapter == "bb" for system in loaded.config.system_profiles.values()):
+        raise TestbedError(
+            "Live BB dispatch requires a verified deployment with shared tools and stop evidence"
+        )
+    if not os.environ.get(profile.api_key_env):
+        raise TestbedError(f"Missing credential reference {profile.api_key_env}")
+
+
+def run_experiment(
+    config_path: Path, output_root: Path, *, score: bool = True, allow_model: bool = False
+) -> Path:
     loaded = load_experiment(config_path)
+    _verify_model_run(loaded, allow_model)
     root = output_root.resolve() / identifier("exp")
     root.mkdir(parents=True, exist_ok=False)
     with controller_lock(root):
@@ -94,7 +111,9 @@ def run_experiment(config_path: Path, output_root: Path, *, score: bool = True) 
     return root
 
 
-def resume_experiment(root: Path, config_path: Path | None = None, *, score: bool = True) -> Path:
+def resume_experiment(
+    root: Path, config_path: Path | None = None, *, score: bool = True, allow_model: bool = False
+) -> Path:
     root = root.resolve()
     with controller_lock(root):
         store = StateStore(root)
@@ -105,6 +124,7 @@ def resume_experiment(root: Path, config_path: Path | None = None, *, score: boo
             raise TestbedError("Resume configuration differs from the original experiment")
         if store.mode() == "cancelled":
             raise TestbedError("Cancelled experiments cannot be resumed")
+        _verify_model_run(loaded, allow_model)
         _reconcile(root, store)
         store.request("running")
         _drive(root, store, loaded)
@@ -151,11 +171,12 @@ def _drive(root: Path, store: StateStore, loaded: LoadedExperiment) -> None:
             attempt_id=claim["attempt_id"],
             wall_time_seconds=loaded.config.execution.wall_time_seconds,
             system=system,
+            model_profile=loaded.config.model_profile,
             deadline=time.time() + loaded.config.execution.wall_time_seconds if system else None,
         )
         worker_payload = request.model_dump()
         if not system:
-            for key in ("system", "deadline"):
+            for key in ("system", "model_profile", "deadline"):
                 worker_payload.pop(key)
             for key in ("scenario", "tool_fault"):
                 worker_payload["task"].pop(key)
@@ -190,8 +211,25 @@ def _run_worker(
             if key in os.environ
         }
     )
+    python = sys.executable
+    if request.system and request.system.adapter == "crewai":
+        assert request.model_profile
+        if request.system.python:
+            configured = Path(request.system.python)
+            if not configured.is_absolute():
+                configured = Path(store.bundle()["config_path"]).parent / configured
+            # Keep the virtual environment's executable path instead of following its symlink.
+            python = os.path.abspath(configured)
+        environment.update(
+            {
+                "PYTHONPATH": str(Path(__file__).absolute().parents[1]),
+                "TESTBED_ACTIVE_MODEL_KEY": os.environ[request.model_profile.api_key_env],
+                "CREWAI_DISABLE_TELEMETRY": "true",
+                "OTEL_SDK_DISABLED": "true",
+            }
+        )
     command = [
-        sys.executable,
+        python,
         "-m",
         "agent_testbed.worker",
         "--request",

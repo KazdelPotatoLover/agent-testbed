@@ -1,4 +1,4 @@
-"""Offline-first CLI for fixture runs."""
+"""Offline-first CLI for fixture runs and explicit framework probes."""
 
 import json
 from collections.abc import Callable
@@ -52,13 +52,14 @@ def run(
         "output"
     ),
     no_score: Annotated[bool, typer.Option(help="Defer independent grading")] = False,
+    allow_model: Annotated[bool, typer.Option(help="Allow the configured model endpoint")] = False,
 ) -> None:
     """Run an experiment, then write scores and a report."""
     from agent_testbed.controller import run_experiment
     from agent_testbed.reports import report_experiment
 
     def action() -> dict[str, str]:
-        root = run_experiment(config, output, score=not no_score)
+        root = run_experiment(config, output, score=not no_score, allow_model=allow_model)
         report = report_experiment(root)
         return {"experiment": str(root), "report": str(report / "summary.md")}
 
@@ -94,13 +95,14 @@ def resume(
     experiment: ExperimentPath,
     config: Annotated[Path | None, typer.Option(exists=True, dir_okay=False)] = None,
     no_score: Annotated[bool, typer.Option(help="Defer independent grading")] = False,
+    allow_model: Annotated[bool, typer.Option(help="Allow the configured model endpoint")] = False,
 ) -> None:
     """Reconcile dead workers and continue queued runs without duplicating live work."""
     from agent_testbed.controller import resume_experiment
     from agent_testbed.reports import report_experiment
 
     def action() -> dict[str, str]:
-        root = resume_experiment(experiment, config, score=not no_score)
+        root = resume_experiment(experiment, config, score=not no_score, allow_model=allow_model)
         report = report_experiment(root)
         return {"experiment": str(root), "report": str(report / "summary.md")}
 

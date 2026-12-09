@@ -1,0 +1,4 @@
+suite_id: framework-practice
+revision: '1'
+tasks:
+- tasks/practice-recovery/task.yaml

@@ -11,7 +11,7 @@ from typing import Literal
 
 from agent_testbed.benchmark_tasks import execute_fixture, open_tools
 from agent_testbed.contracts import Usage, WorkerOutcome, WorkerRequest
-from agent_testbed.io import read_json, write_json_new
+from agent_testbed.io import TestbedError, read_json, write_json_new
 from agent_testbed.offline import offline_execution
 
 
@@ -90,11 +90,22 @@ def execute_benchmark_attempt(request: WorkerRequest, attempt: Path) -> None:
     usage = None
     assert request.system is not None
     try:
-        execute_fixture(request, open_tools(request, attempt))
-        usage = Usage()
-    except Exception as exc:
+        tools = open_tools(request, attempt)
+        if request.system.adapter == "crewai":
+            from agent_testbed.crewai_runner import execute_crewai
+
+            usage = execute_crewai(request, tools, attempt)
+        elif request.system.adapter == "local-fixture":
+            execute_fixture(request, tools)
+            usage = Usage()
+        else:
+            raise TestbedError("The worker cannot execute a remote adapter")
+    except (ImportError, TestbedError, OSError) as exc:
         state = "infra_error"
-        error = f"Offline fixture failed: {type(exc).__name__}"
+        error = f"Benchmark worker could not execute: {type(exc).__name__}"
+    except Exception as exc:
+        state = "agent_error" if request.system.adapter == "crewai" else "infra_error"
+        error = f"Benchmark worker failed: {type(exc).__name__}"
     outcome = WorkerOutcome(
         run_id=request.run.run_id,
         attempt_id=request.attempt_id,

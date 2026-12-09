@@ -148,7 +148,7 @@ def fixture_delivery(request: WorkerRequest, tools: TaskTools) -> dict[str, str]
     names = [asset.path for asset in request.task.inputs]
     inputs = [_read_with_retry(tools, name) for name in names]
     match request.task.task_id:
-        case "recovery-read" | "recovery-submit":
+        case "recovery-read" | "recovery-submit" | "practice-recovery":
             files = {"totals.csv": _totals(inputs)}
         case "parallel-contracts":
             files = {"contracts.json": _contracts(names, inputs)}

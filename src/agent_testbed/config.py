@@ -109,8 +109,8 @@ class LoadedExperiment:
             "systems": self.config.systems,
             "repeats": self.config.repeats,
             "planned_runs": len(self.matrix("dry-run")),
-            "real_model_requests": 0,
-            "model_token_budget": 0,
+            "real_model_requests": None if self.config.model_profile else 0,
+            "model_token_budget": None if self.config.model_profile else 0,
             "mode": "mock-only"
             if self.config.execution.mode == "mock"
             else self.config.execution.mode,

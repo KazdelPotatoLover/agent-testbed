@@ -1,6 +1,7 @@
 """Versioned, strict data contracts. Public tasks never contain grading assets."""
 
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -72,7 +73,7 @@ class SuiteSpec(Contract):
 
 
 class ExecutionConfig(Contract):
-    mode: Literal["mock", "offline-benchmark"] = "mock"
+    mode: Literal["mock", "offline-benchmark", "live-benchmark"] = "mock"
     max_concurrent_runs: Literal[1] = 1
     infrastructure_retries: Literal[0] = 0
     wall_time_seconds: int = Field(default=30, ge=1, le=3600)
@@ -80,19 +81,50 @@ class ExecutionConfig(Contract):
 
 
 class Limits(Contract):
-    real_model_requests: Literal[0] = 0
-    experiment_total_tokens: Literal[0] = 0
+    real_model_requests: Literal[0] | None = 0
+    experiment_total_tokens: Literal[0] | None = 0
+
+
+class ModelProfile(Contract):
+    model: str = Field(min_length=1)
+    base_url: str = Field(pattern=r"^https?://[^\s]+$")
+    api_key_env: str = Field(pattern=r"^[A-Z_][A-Z0-9_]*$")
+
+    @field_validator("base_url")
+    @classmethod
+    def validate_endpoint(cls, value: str) -> str:
+        parts = urlsplit(value)
+        if (
+            not parts.hostname
+            or parts.username is not None
+            or parts.password is not None
+            or parts.query
+            or parts.fragment
+            or (parts.scheme == "http" and parts.hostname not in {"localhost", "127.0.0.1", "::1"})
+        ):
+            raise ValueError(
+                "Model URL must be HTTPS or loopback HTTP without credentials or query"
+            )
+        return value
 
 
 class SystemProfile(Contract):
-    adapter: Literal["local-fixture", "bb-fixture"]
+    adapter: Literal["local-fixture", "bb-fixture", "crewai", "bb"]
     version: str = Field(min_length=1)
     coordination: Literal["commander", "concerto"] | None = None
+    python: str | None = None
+    role_prompt: str | None = None
+    bb_url: str | None = None
+    bb_token_env: str | None = Field(default=None, pattern=r"^[A-Z_][A-Z0-9_]*$")
 
     @model_validator(mode="after")
     def check_adapter(self) -> "SystemProfile":
-        if self.adapter == "bb-fixture" and self.coordination is None:
+        if self.adapter in {"bb", "bb-fixture"} and self.coordination is None:
             raise ValueError("A BB adapter needs a coordination mode")
+        if self.adapter == "bb" and (not self.bb_url or not self.bb_token_env):
+            raise ValueError("BB needs a dedicated origin and credential reference")
+        if self.adapter == "crewai" and not self.role_prompt:
+            raise ValueError("CrewAI needs a frozen role prompt")
         return self
 
 
@@ -104,7 +136,7 @@ class ExperimentConfig(Contract):
     system_profiles: dict[str, SystemProfile] = Field(default_factory=dict)
     repeats: int = Field(default=1, ge=1, le=100)
     backend: Literal["inspect"] = "inspect"
-    model_profile: None = None
+    model_profile: ModelProfile | None = None
     execution: ExecutionConfig = Field(default_factory=ExecutionConfig)
     limits: Limits = Field(default_factory=Limits)
 
@@ -118,13 +150,29 @@ class ExperimentConfig(Contract):
     @model_validator(mode="after")
     def validate_mode(self) -> "ExperimentConfig":
         if self.execution.mode == "mock":
-            if self.system_profiles or not set(self.systems) <= {"mock-pass", "mock-wrong-answer"}:
+            if (
+                self.model_profile
+                or self.system_profiles
+                or not set(self.systems) <= {"mock-pass", "mock-wrong-answer"}
+            ):
                 raise ValueError("Mock mode only supports the built-in mock systems")
         else:
             if set(self.systems) != self.system_profiles.keys():
                 raise ValueError("Every benchmark system needs exactly one frozen profile")
+            live = self.execution.mode == "live-benchmark"
+            allowed = {"bb", "crewai"} if live else {"bb-fixture", "local-fixture"}
+            if {profile.adapter for profile in self.system_profiles.values()} - allowed:
+                raise ValueError("System adapters must match the experiment mode")
+            if live != (self.model_profile is not None):
+                raise ValueError("Only live benchmark mode requires a model profile")
             if self.execution.sandbox != "process":
                 raise ValueError("The benchmark runners currently require process execution")
+        expected_limit = None if self.model_profile else 0
+        if (
+            self.limits.real_model_requests != expected_limit
+            or self.limits.experiment_total_tokens != expected_limit
+        ):
+            raise ValueError("Offline limits are zero and live usage is observed")
         return self
 
 
@@ -198,6 +246,7 @@ class WorkerRequest(Contract):
     attempt_id: str
     wall_time_seconds: int = Field(ge=1, le=3600)
     system: SystemProfile | None = None
+    model_profile: ModelProfile | None = None
     deadline: float | None = None
 
 

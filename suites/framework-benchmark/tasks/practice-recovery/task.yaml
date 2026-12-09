@@ -1,0 +1,20 @@
+task_id: practice-recovery
+revision: '1'
+scenario: recovery
+instruction: Read practice-a.csv, practice-b.csv using task tools. Sum integer amounts
+  by order. Submit totals.csv with columns order,total. Continue if a tool reports
+  a temporary failure.
+inputs:
+- path: practice-a.csv
+  sha256: 33442869f4cd7eb6209b4d1f7fd6c7df6bb23fd27346ac63d3a0f3b22a239f6d
+- path: practice-b.csv
+  sha256: 8edf92404efd68deae3c5b2d187a020d57b16c3bdec2c7f79804e5a0df230bef
+outputs:
+- path: totals.csv
+  kind: csv
+  columns:
+  - order
+  - total
+tool_fault:
+  operation: read_input
+  target: practice-b.csv

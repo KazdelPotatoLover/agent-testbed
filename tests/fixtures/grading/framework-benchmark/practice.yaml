@@ -1,0 +1,10 @@
+grader_id: framework-practice
+revision: '1'
+rules:
+- task_id: practice-recovery
+  task_revision: '1'
+  output_path: totals.csv
+  kind: csv_rows
+  expected:
+    path: practice-recovery.expected.csv
+    sha256: 84852497970ba3525c6effb5123db895c642a1de3c1e61a64721e22fab3d13e1
