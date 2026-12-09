@@ -1,0 +1,73 @@
+"""BB wire contracts pinned to the inspected source; not external acceptance scores."""
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from agent_testbed.contracts import Contract
+
+BB_SOURCE_COMMIT = "c477e906aabe5e24bac32ebd9f1918e83aca8881"
+
+
+class BBWire(BaseModel):
+    model_config = ConfigDict(strict=True, extra="allow", frozen=True)
+
+
+class BBLifecycle(BBWire):
+    status: Literal[
+        "draft",
+        "running",
+        "reviewing",
+        "waiting_user",
+        "blocked",
+        "paused",
+        "succeeded",
+        "failed",
+        "cancelled",
+    ]
+    version: int = Field(ge=0)
+    reason: str = ""
+
+
+class BBActivity(BBWire):
+    running: int = Field(ge=0)
+    queued: int = Field(ge=0)
+    active_agents: int | None = Field(ge=0)
+    commander_status: str
+    tasks: list[dict[str, Any]]
+
+
+class BBCoordination(BBWire):
+    mode: Literal["commander", "concerto"]
+    commander_session: bool | None = None
+
+
+class BBHandle(Contract):
+    source_commit: str = Field(default=BB_SOURCE_COMMIT, pattern=f"^{BB_SOURCE_COMMIT}$")
+    origin: str
+    run_id: str = Field(min_length=1)
+    board_id: str = Field(pattern=r"^BB-[0-9]+$")
+    mode: Literal["commander", "concerto"]
+
+
+class BBObservation(Contract):
+    lifecycle: BBLifecycle
+    execution_state: Literal[
+        "queued", "running", "blocked", "finished", "agent_error", "cancelled", "cancel_requested"
+    ]
+    self_reported_success: bool | None
+    observed_quiescent: bool
+    termination_confirmed: Literal[False] = False
+
+
+class BBCapabilities(Contract):
+    source_commit: str = BB_SOURCE_COMMIT
+    integration_level: Literal["black_box"] = "black_box"
+    attach_existing_project: Literal[True] = True
+    poll: Literal[True] = True
+    cancel_request: Literal[True] = True
+    termination_confirmation: Literal[False] = False
+    native_start_idempotency: Literal[False] = False
+    automatic_execution_start: Literal[False] = False
+    model_admission_control: Literal[False] = False
+    live_service_verified: Literal[False] = False

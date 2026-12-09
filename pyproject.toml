@@ -15,6 +15,7 @@ dependencies = [
   "PyYAML>=6.0,<7",
   "typer>=0.16,<1",
   "jsonschema>=4.23,<5",
+  "httpx>=0.28,<1",
 ]
 
 [project.scripts]

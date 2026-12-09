@@ -20,6 +20,7 @@ name = "agent-testbed"
 version = "0.1.0a1"
 source = { editable = "." }
 dependencies = [
+    { name = "httpx" },
     { name = "inspect-ai" },
     { name = "jsonschema" },
     { name = "pydantic" },
@@ -40,6 +41,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "httpx", specifier = ">=0.28,<1" },
     { name = "inspect-ai", specifier = "==0.3.290" },
     { name = "jsonschema", specifier = ">=4.23,<5" },
     { name = "pydantic", specifier = ">=2.11,<3" },
