@@ -35,7 +35,7 @@ def _stat(pid: int) -> tuple[str, int, int, int] | None:
     try:
         fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
         return fields[0], int(fields[2]), int(fields[3]), int(fields[19])
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):
         return None
 
 
