@@ -32,3 +32,4 @@ jobs:
           uv run --no-sync agent-eval validate experiments/smoke-mock.yaml
           uv run --no-sync agent-eval dry-run experiments/smoke-mock.yaml
           uv run --no-sync agent-eval run experiments/smoke-mock.yaml
+          uv run --no-sync agent-eval run experiments/smoke-benchmark.yaml
