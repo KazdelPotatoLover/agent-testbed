@@ -109,12 +109,13 @@ class RunSpec(Contract):
 
 
 class Usage(Contract):
-    source: Literal["no-model-mock"] = "no-model-mock"
-    complete: Literal[True] = True
-    real_model_requests: Literal[0] = 0
-    input_tokens: Literal[0] = 0
-    output_tokens: Literal[0] = 0
-    model_cost: Literal[0] = 0
+    source: Literal["no-model-mock", "framework", "gateway"] = "no-model-mock"
+    complete: bool = True
+    real_model_requests: int | None = Field(default=0, ge=0)
+    input_tokens: int | None = Field(default=0, ge=0)
+    output_tokens: int | None = Field(default=0, ge=0)
+    model_cost: float | None = Field(default=0, ge=0)
+    observed_model_requests: int | None = Field(default=None, ge=0)
     # Zero model cost is established by no model calls, not by a price estimate.
 
 
@@ -144,6 +145,9 @@ class RunResult(Contract):
     usage: Usage | None
     cleanup_status: Literal["pending", "confirmed", "unknown", "not_applicable"] = "not_applicable"
     error: str | None = None
+    tool_events: str | None = None
+    framework_log: str | None = None
+    evidence_hashes: dict[str, str] = Field(default_factory=dict)
 
 
 class WorkerRequest(Contract):
