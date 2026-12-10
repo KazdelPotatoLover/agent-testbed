@@ -17,9 +17,10 @@ from typing import Any, Literal
 
 from pydantic import SecretStr
 
-from agent_testbed.bb import BBClient, BBHttpAdapter, BBTransportUncertain
+from agent_testbed.bb import BBClient, BBError, BBHttpAdapter, BBTransportUncertain
 from agent_testbed.bb_benchmark import benchmark_goal
 from agent_testbed.bb_contracts import BBHandle, BBObservation
+from agent_testbed.bb_evidence import BBTimeline, observe_agent_api
 from agent_testbed.benchmark_tasks import open_tools
 from agent_testbed.contracts import Usage, WorkerOutcome, WorkerRequest
 from agent_testbed.io import TestbedError, read_json, write_json_new
@@ -212,8 +213,10 @@ def _drive_board(
     attempt: Path,
     tools: TaskTools,
     adapter: BBHttpAdapter,
+    client: BBClient,
     database_root: Path,
     handle: BBHandle,
+    timeline: BBTimeline,
 ) -> WorkerOutcome:
     assert request.deadline is not None
     journal = attempt / "bb"
@@ -245,8 +248,25 @@ def _drive_board(
     known_workers: dict[int, int] = {}
     cleanup: Literal["confirmed", "unknown"] = "unknown"
     forced_cleanup = False
+    sample_at = 0.0
+    goal_closed_at = None
     while True:
         observed = adapter.poll(handle)
+        if observed.lifecycle.status == "succeeded" and goal_closed_at is None:
+            try:
+                goal_closed_at = client.board_data(handle.board_id, "goal")["goal"]["updated_at"]
+            except (BBError, KeyError, TypeError):
+                pass
+        timeline.record(
+            "project",
+            changes_only=True,
+            status=observed.lifecycle.status,
+            goal_closed_at=goal_closed_at,
+            version=observed.lifecycle.version,
+        )
+        if time.monotonic() >= sample_at:
+            timeline.sample(client, handle.board_id)
+            sample_at = time.monotonic() + 0.5
         rows = _workspace_rows(database)
         running_pids = {
             row["pid"]
@@ -294,6 +314,7 @@ def _drive_board(
         time.sleep(0.08)
 
     assert terminal is not None
+    timeline.sample(client, handle.board_id)
     cleanup_seconds = max(0.0, time.time() - execution_ended)
     write_json_new(
         attempt / "framework-log.json",
@@ -331,6 +352,7 @@ def execute_local_bb(request: WorkerRequest, attempt: Path) -> WorkerOutcome:
         raise TestbedError("Managed BB requires bubblewrap")
     tool_token = secrets.token_urlsafe(32)
     tools = open_tools(request, attempt)
+    timeline = BBTimeline(attempt / "bb-events.jsonl")
     with ThreadingHTTPServer(("127.0.0.1", 0), _tool_http(tools, tool_token)) as relay:
         thread = Thread(target=relay.serve_forever, daemon=True)
         thread.start()
@@ -345,6 +367,7 @@ def execute_local_bb(request: WorkerRequest, attempt: Path) -> WorkerOutcome:
                 origin, env = _start_environment(
                     request, root, f"http://127.0.0.1:{relay.server_port}", tool_token
                 )
+                env["BB_SERVER_URL"] = resources.enter_context(observe_agent_api(origin, timeline))
                 binary = request.system.local_bb.binary
                 with (attempt / "bb-server.log").open("wb") as log:
                     process = subprocess.Popen(
@@ -375,7 +398,9 @@ def execute_local_bb(request: WorkerRequest, attempt: Path) -> WorkerOutcome:
                         expected_build_version=request.system.version,
                         task_models=(f"{MODEL_PROVIDER}/{request.model_profile.model}",),
                     )
-                    return _drive_board(request, attempt, tools, adapter, root / "data", handle)
+                    return _drive_board(
+                        request, attempt, tools, adapter, client, root / "data", handle, timeline
+                    )
                 finally:
                     client.close()
                     if process.poll() is None:
@@ -386,5 +411,6 @@ def execute_local_bb(request: WorkerRequest, attempt: Path) -> WorkerOutcome:
                             process.kill()
                             process.wait(timeout=3)
         finally:
+            timeline.seal()
             relay.shutdown()
             thread.join(timeout=2)

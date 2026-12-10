@@ -264,6 +264,7 @@ class RunResult(Contract):
     cleanup_seconds: float | None = Field(default=None, ge=0)
     execution_started_at_epoch: float | None = None
     submission_history: SubmissionHistory | None = None
+    framework_events: str | None = None
 
 
 class WorkerRequest(Contract):

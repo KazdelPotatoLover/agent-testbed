@@ -444,7 +444,7 @@ def _collect(
         )
         evidence_hashes = {
             name: sha256_file(attempt / name)
-            for name in ("tool-events.json", "framework-log.json")
+            for name in ("tool-events.json", "framework-log.json", "bb-events.jsonl")
             if (attempt / name).is_file()
         }
         cleanup = outcome.cleanup_status if outcome else None
@@ -486,6 +486,11 @@ def _collect(
             evidence_hashes=evidence_hashes,
             execution_started_at_epoch=executed_at,
             submission_history=submissions,
+            framework_events=(
+                str((attempt / "bb-events.jsonl").relative_to(root))
+                if "bb-events.jsonl" in evidence_hashes
+                else None
+            ),
         )
         ensure_json(result_path, result.model_dump())
     if (

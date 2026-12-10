@@ -35,9 +35,11 @@ class ScriptedModel:
         *,
         hold: bool = False,
         pause_entry: bool = False,
+        native_delivery_owner: bool = False,
     ) -> None:
         self.hold = hold
         self.pause_entry = pause_entry
+        self.native_delivery_owner = native_delivery_owner
         self.task = yaml.safe_load((BENCHMARK_ROOT / "tasks" / task_id / "task.yaml").read_text())
         self.fault = self.task.get("tool_fault", {})
         grading = "practice.yaml" if task_id == "practice-recovery" else "grading.yaml"
@@ -114,6 +116,11 @@ class ScriptedModel:
         steps: list[tuple[str, dict[str, Any]]] = [("bb_read_artifact", {"id": self.artifact_id})]
         if confirm:
             steps.append(("bb_confirm", self.confirmation()))
+        if confirm and self.native_delivery_owner:
+            steps.append(
+                ("bb_finish", {"status": "completed", "summary": "Independent vote recorded."})
+            )
+            return steps[prior] if prior < len(steps) else None
         steps.extend(
             [
                 *[
@@ -163,6 +170,11 @@ class ScriptedModel:
         text = "Task tool work completed."
         prior = len(tools)
         history = json.dumps(messages)
+        if self.native_delivery_owner and (
+            '"call_delivery_' in history
+            or "You own the final delivery for this completed acceptance ledger" in history
+        ):
+            return "delivery", self._package(tools, confirm=False), text
         verifier = '"call_verify_' in history or (not prior and self.author_started)
         if verifier:
             return "verify", self._package(tools, confirm=True), text
@@ -413,6 +425,43 @@ def _result(process):
 
 def _evidence(experiment, row):
     return json.loads((experiment / row["framework_log"]).read_text())
+
+
+@pytest.mark.enable_socket
+def test_concerto_delivers_after_independent_acceptance(
+    tmp_path, native_paths, gateway, monkeypatch
+):
+    fixed = os.environ.get("TESTBED_BB_CLOSEOUT_BINARY")
+    if not fixed:
+        pytest.skip("Set the BB binary containing the native closeout workflow")
+    (_, extension, install), crew = native_paths
+    paths = ([str(Path(fixed).absolute()), extension, install], crew)
+    model = ScriptedModel(native_delivery_owner=True)
+    profile = _config(tmp_path, paths, gateway(model), ["bb"])
+    monkeypatch.setenv("TESTBED_NATIVE_FIXTURE_KEY", "native-fixture-key")
+    run = subprocess.run(
+        _cli("run", profile, "--output", tmp_path / "out", "--allow-model"),
+        capture_output=True,
+        text=True,
+        timeout=105,
+    )
+    experiment, report = _result(run)
+    assert not model.errors, model.errors
+    [row] = report["rows"]
+    assert row["artifact_passed"] and row["native_completed"], row
+    assert row["delivery_attempts"] == row["delivery_http_ok"] == 1
+    assert row["delivery_validation_passed"] is True
+    assert row["post_submission_closeout_seconds"] > 0
+    assert {"author", "verify", "delivery"} == set(model.seen)
+    events = [
+        json.loads(line) for line in (experiment / row["framework_events"]).read_text().splitlines()
+    ]
+    poll = next(item for item in events if item["kind"] == "acceptance" and item["complete"])
+    delivered = next(item for item in events if item["kind"] == "delivery_response")
+    assert (
+        delivered["state"]["submitted_by"].removeprefix("agent:") not in poll["stages"][0]["tasks"]
+    )
+    assert delivered["state"]["ledger_fingerprint"]
 
 
 @pytest.mark.enable_socket

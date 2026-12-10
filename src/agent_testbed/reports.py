@@ -1,7 +1,9 @@
 """Versioned, evidence-linked JSON/Markdown reports with explicit missing values."""
 
+import json
 import os
 from collections import Counter
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +15,7 @@ from agent_testbed.io import (
     ensure_json,
     identifier,
     now,
+    read_bytes,
     read_json,
     sha256_file,
     write_json_new,
@@ -42,6 +45,7 @@ def _outcome_counts(rows: list[dict[str, Any]]) -> dict[str, Any]:
     counts = Counter(row["verdict"] for row in rows)
     valid = counts["passed"] + counts["failed"]
     artifacts = [row["artifact_passed"] for row in rows if row.get("artifact_passed") is not None]
+    projects = [row["native_completed"] for row in rows if row.get("native_completed") is not None]
     return {
         "planned_runs": len(rows),
         "passed": counts["passed"],
@@ -54,6 +58,9 @@ def _outcome_counts(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "artifact_passed": sum(artifacts),
         "artifact_scored": len(artifacts),
         "artifact_pass_rate": sum(artifacts) / len(artifacts) if artifacts else None,
+        "native_completed": sum(projects),
+        "native_observed": len(projects),
+        "native_completion_rate": sum(projects) / len(projects) if projects else None,
         "failure_reasons": dict(
             Counter(row["failure_reason"] for row in rows if row.get("failure_reason"))
         ),
@@ -116,6 +123,125 @@ def _submission_metrics(result: RunResult, score: ScoreResult | None) -> dict[st
         "first_qualified_submission_seconds": (
             max(0.0, first.submission.received_at_epoch - started)
             if first and started is not None
+            else None
+        ),
+    }
+
+
+def _event_time(value: float | str | None, fallback: float) -> float:
+    if isinstance(value, (int, float)):
+        return value
+    if isinstance(value, str):
+        try:
+            return datetime.fromisoformat(value).timestamp()
+        except ValueError:
+            pass
+    return fallback
+
+
+def _native_metrics(root: Path, result: RunResult, qualified: float | None) -> dict[str, Any]:
+    started = result.execution_started_at_epoch
+    if result.framework_events is None or started is None:
+        return {}
+    path = contained_path(root, result.framework_events)
+    events = [json.loads(line) for line in read_bytes(path).splitlines()]
+    project = [event for event in events if event["kind"] == "project"]
+    completed = next((event for event in project if event.get("status") == "succeeded"), None)
+    ended = started + result.elapsed_seconds
+    cutoff = [event for event in events if event["at_epoch"] <= ended]
+    acceptance = []
+    for event in cutoff:
+        if event["kind"] == "acceptance":
+            acceptance.append(event)
+        elif event["kind"] == "acceptance_response" and "acceptance" in event:
+            acceptance.append(event["acceptance"])
+    last_acceptance = acceptance[-1] if acceptance else {}
+    owner_events = [event for event in cutoff if event["kind"] == "delivery_owners"]
+    owner_tasks = owner_events[-1]["tasks"] if owner_events else []
+    attempts = {
+        event["started_at_epoch"]
+        for event in events
+        if event["kind"] in {"delivery_request", "delivery_response"}
+        and event["started_at_epoch"] <= ended
+    }
+    responses = [
+        event
+        for event in events
+        if event["kind"] == "delivery_response"
+        and event["started_at_epoch"] in attempts
+        and event.get("http_status") is not None
+    ]
+    delivery = [
+        event
+        for event in cutoff
+        if event["kind"] in {"delivery", "delivery_response"} and "state" in event
+    ]
+    passed = next(
+        (
+            event
+            for event in events
+            if event.get("state", {}).get("status") == "passed"
+            and _event_time(event["state"].get("checked_at"), event["at_epoch"]) <= ended
+        ),
+        None,
+    )
+    completed_seconds = (
+        max(0.0, _event_time(completed.get("goal_closed_at"), completed["at_epoch"]) - started)
+        if completed
+        else None
+    )
+    native_completed = result.execution_status == "finished" and completed is not None
+    if native_completed:
+        step = "succeeded"
+    elif not acceptance:
+        step = "unknown"
+    elif not last_acceptance.get("complete"):
+        step = "acceptance"
+    elif not delivery or not delivery[-1]["state"].get("status"):
+        step = (
+            "delivery_queued"
+            if any(task["status"] == "open" for task in owner_tasks)
+            else "delivery_submission"
+        )
+    elif delivery[-1]["state"]["status"] != "passed":
+        step = "delivery_validation"
+    elif delivery[-1].get("reviewable") is False:
+        step = "delivery_binding"
+    elif any(event["kind"] == "project" and event["status"] == "reviewing" for event in cutoff):
+        step = "final_review"
+    else:
+        step = "project_closeout"
+    return {
+        "native_completed": native_completed if project else None,
+        "native_completion_seconds": completed_seconds if native_completed else None,
+        "native_completion_time_source": (
+            ("goal_updated_at" if completed and completed.get("goal_closed_at") else "observed")
+            if native_completed
+            else None
+        ),
+        "native_stage_at_end": step,
+        "native_acceptance_confirmed": last_acceptance.get("confirmed"),
+        "native_acceptance_required": last_acceptance.get("required"),
+        "native_acceptance_stages": last_acceptance.get("stages"),
+        "delivery_owners_at_end": owner_tasks or None,
+        "delivery_attempts": len(attempts),
+        "delivery_retries": max(0, len(attempts) - 1),
+        "delivery_http_ok": sum(200 <= event["http_status"] < 300 for event in responses),
+        "delivery_without_http_response": len(attempts) - len(responses),
+        "delivery_validation_passed": bool(passed) if delivery or passed else None,
+        "delivery_validation_seconds": (
+            max(0.0, _event_time(passed["state"].get("checked_at"), passed["at_epoch"]) - started)
+            if passed
+            else None
+        ),
+        "post_submission_closeout_seconds": (
+            max(0.0, completed_seconds - qualified)
+            if native_completed and completed_seconds is not None and qualified is not None
+            else None
+        ),
+        "post_submission_observed_seconds": (
+            max(0.0, result.elapsed_seconds - qualified)
+            if not native_completed and qualified is not None
             else None
         ),
     }
@@ -194,8 +320,10 @@ def report_experiment(root: Path, score_batch: Path | None = None) -> Path:
                 "inspect_log": result.inspect_log,
                 "tool_events": result.tool_events,
                 "framework_log": result.framework_log,
+                "framework_events": result.framework_events,
                 "score": str(score_and_path[1].relative_to(root)) if score_and_path else None,
                 **submissions,
+                **_native_metrics(root, result, submissions["first_qualified_submission_seconds"]),
             }
         )
     recorded_ids = {row["run_id"] for row in rows}
@@ -325,26 +453,47 @@ def report_experiment(root: Path, score_batch: Path | None = None) -> Path:
         lines.extend(
             [
                 "",
-                "## Independent artifact grading",
+                "## Artifact and native completion",
                 "",
-                "| System | Runs with a qualified artifact |",
-                "|---|---:|",
+                "| System | Runs with a qualified artifact | Native projects completed |",
+                "|---|---:|---:|",
             ]
         )
         for system, stats in summary["systems"].items():
             artifacts = f"{stats['artifact_passed']}/{stats['artifact_scored']}"
-            lines.append(f"| {_md(system)} | {artifacts} |")
+            native = (
+                f"{stats['native_completed']}/{stats['native_observed']}"
+                if stats["native_observed"]
+                else "—"
+            )
+            lines.append(f"| {_md(system)} | {artifacts} | {native} |")
         lines.extend(
             [
                 "",
-                "| Task | System | Repeat | First qualified submission (s) |",
-                "|---|---|---:|---:|",
+                "| Task | System | Repeat | First qualified (s) | "
+                "Delivery HTTP success / attempts | Retries | "
+                "Delivery check passed | Native completed (s) | Post-submission closeout (s) "
+                "| Observed after submission (s) | Stage at end |",
+                "|---|---|---:|---:|---:|---:|---|---:|---:|---:|---|",
             ]
         )
         for row in rows:
+            delivery_attempts = row.get("delivery_attempts")
+            http_ok = (
+                f"{row['delivery_http_ok']}/{delivery_attempts}"
+                if delivery_attempts is not None
+                else "—"
+            )
+            validation = row.get("delivery_validation_passed")
+            checked = "—" if validation is None else "yes" if validation else "no"
             lines.append(
-                f"| {_md(row['task_id'])} | {_md(row['system_id'])} | "
-                f"{row['repeat_index']} | {_seconds(row['first_qualified_submission_seconds'])} |"
+                f"| {_md(row['task_id'])} | {_md(row['system_id'])} | {row['repeat_index']} "
+                f"| {_seconds(row['first_qualified_submission_seconds'])} | {http_ok} "
+                f"| {row.get('delivery_retries', '—')} | {checked} "
+                f"| {_seconds(row.get('native_completion_seconds'))} "
+                f"| {_seconds(row.get('post_submission_closeout_seconds'))} "
+                f"| {_seconds(row.get('post_submission_observed_seconds'))} "
+                f"| {row.get('native_stage_at_end', '—')} |"
             )
     if summary["scenarios"]:
         lines.extend(
@@ -376,11 +525,20 @@ def report_experiment(root: Path, score_batch: Path | None = None) -> Path:
     )
     for row in rows:
         links = []
-        for key in ("result", "snapshot", "inspect_log", "framework_log", "tool_events", "score"):
+        for key in (
+            "result",
+            "snapshot",
+            "inspect_log",
+            "framework_log",
+            "framework_events",
+            "tool_events",
+            "score",
+        ):
             if row[key]:
                 relative = os.path.relpath(root / row[key], report)
                 links.append(f"[{key}](<{relative}>)")
-        cleanup_value = _seconds(row["cleanup_seconds"])
+        cleanup = row["cleanup_seconds"]
+        cleanup_value = f"{cleanup:.2f}" if cleanup is not None else "—"
         lines.append(
             f"| {_md(row['task_id'])} | {row['repeat_index']} | {_md(row['system_id'])} "
             f"| {row['execution_status']} | {row['verdict']} | {row['elapsed_seconds']:.2f} "
