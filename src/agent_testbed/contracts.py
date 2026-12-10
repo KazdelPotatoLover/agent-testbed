@@ -112,6 +112,7 @@ class LocalBB(Contract):
     binary: str = Field(min_length=1)
     extension: str = Field(min_length=1)
     pi_install: str = Field(min_length=1)
+    delivery_handoff: Literal["completing_verifier"] | None = None
 
 
 class SystemProfile(Contract):

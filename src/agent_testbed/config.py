@@ -161,6 +161,8 @@ def load_experiment(path: Path) -> LoadedExperiment:
     for profile in config_identity["system_profiles"].values():
         if profile["local_bb"] is None:
             profile.pop("local_bb")
+        elif profile["local_bb"]["delivery_handoff"] is None:
+            profile["local_bb"].pop("delivery_handoff")
     if config.execution.sandbox == "process":
         # Preserve M2 fingerprints: the original implicit process mode has not changed.
         config_identity["execution"].pop("sandbox")

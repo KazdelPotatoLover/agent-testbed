@@ -231,6 +231,19 @@ def _drive_board(
         "native review and delivery once you have a submission receipt.\n\n"
         + request.task.instruction
     )
+    if request.system and request.system.local_bb and request.system.local_bb.delivery_handoff:
+        patch["goal"] += (
+            "\n\nDelivery ownership: the independent verifier whose confirmation completes "
+            "the required acceptance ledger owns final delivery. The author publishes the "
+            "required files as evidence and leaves delivery to that verifier. The verifier must "
+            "confirm independently, then check GET /api/agent/acceptance for complete=true. "
+            "As soon as complete, package the accepted evidence files and a root deliverables.json "
+            "mapping every contract deliverable to its file and role. Publish that directory with "
+            "bb_publish, then POST /api/agent/delivery with the returned snapshot artifact_id. "
+            "If the delivery request is rejected or the state is failed, read the error, repair "
+            "the package, and resubmit while the same acceptance ledger is current. Check "
+            "GET /api/agent/delivery for state.status=passed before ending your task."
+        )
     patch.update(
         {"max_agents": 2, "concurrency_selected": True, "mode": "concerto", "mode_selected": True}
     )
