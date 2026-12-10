@@ -146,6 +146,8 @@ class StateStore:
                 return None
             if db.execute("SELECT 1 FROM attempts WHERE status='active'").fetchone():
                 raise TestbedError("An unresolved attempt blocks new dispatch")
+            if db.execute("SELECT 1 FROM resources WHERE status='unknown'").fetchone():
+                return None
             row = db.execute(
                 "SELECT * FROM runs WHERE phase='queued' ORDER BY ordinal LIMIT 1"
             ).fetchone()
@@ -304,17 +306,24 @@ class StateStore:
             )
             _event(db, "collecting_started", {"attempt_id": claim["attempt_id"]}, claim["run_id"])
 
-    def finish(self, claim: dict[str, Any], entry: dict[str, str], outcome: str) -> None:
+    def finish(
+        self,
+        claim: dict[str, Any],
+        entry: dict[str, str],
+        outcome: str,
+        *,
+        cleanup_status: str = "confirmed",
+    ) -> None:
         with self.connection(write=True) as db:
             _owned(db, claim)
             db.execute(
-                "UPDATE runs SET phase='terminal',terminal_reason=?,cleanup_status='confirmed',"
+                "UPDATE runs SET phase='terminal',terminal_reason=?,cleanup_status=?,"
                 "result_entry=?,outcome=? WHERE run_id=?",
-                (outcome, canonical(entry).decode(), outcome, claim["run_id"]),
+                (outcome, cleanup_status, canonical(entry).decode(), outcome, claim["run_id"]),
             )
             db.execute(
                 "UPDATE attempts SET phase='terminal',status=?,finished_at=?,result_entry=?,"
-                "cleanup_status='confirmed' WHERE attempt_id=?",
+                "cleanup_status=? WHERE attempt_id=?",
                 (
                     "cancelled"
                     if outcome == "cancelled"
@@ -323,12 +332,17 @@ class StateStore:
                     else "failed",
                     now(),
                     canonical(entry).decode(),
+                    cleanup_status,
                     claim["attempt_id"],
                 ),
             )
             db.execute(
-                "UPDATE resources SET status='confirmed' WHERE attempt_id=? AND owner=?",
-                (claim["attempt_id"], claim["owner"]),
+                "UPDATE resources SET status=? WHERE attempt_id=? AND owner=?",
+                (
+                    "unknown" if cleanup_status == "unknown" else "confirmed",
+                    claim["attempt_id"],
+                    claim["owner"],
+                ),
             )
             _event(db, "run_finished", {"outcome": outcome}, claim["run_id"])
 

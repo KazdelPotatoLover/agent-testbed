@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from agent_testbed.io import TestbedError
-from agent_testbed.processes import group_members, process_identity, stop_group
+from agent_testbed.processes import group_members, process_identity, stop_group, stop_identities
 
 
 def test_stops_children_after_worker_leader_exits(tmp_path: Path) -> None:
@@ -67,3 +67,18 @@ def test_pid_reuse_identity_refuses_to_signal(tmp_path: Path) -> None:
     finally:
         stop_group(identity, grace_seconds=0.2)
         process.wait(timeout=10)
+
+
+def test_stops_recorded_descendant_session_without_signalling_a_reused_pid() -> None:
+    with subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True
+    ) as process:
+        start = int(process_identity(process.pid)["start_ticks"])
+        try:
+            assert stop_identities({process.pid: start - 1})
+            assert process.poll() is None
+            assert stop_identities({process.pid: start})
+            assert process.wait(timeout=2) < 0
+        finally:
+            if process.poll() is None:
+                process.kill()

@@ -90,6 +90,12 @@ def execute_benchmark_attempt(request: WorkerRequest, attempt: Path) -> None:
     usage = None
     assert request.system is not None
     try:
+        if request.system.adapter == "bb-local":
+            from agent_testbed.bb_local import execute_local_bb
+
+            outcome = execute_local_bb(request, attempt)
+            write_json_new(attempt / "worker-result.json", outcome.model_dump())
+            return
         tools = open_tools(request, attempt)
         if request.system.adapter == "crewai":
             from agent_testbed.crewai_runner import execute_crewai

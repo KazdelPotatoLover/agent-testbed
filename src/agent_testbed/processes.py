@@ -31,12 +31,70 @@ def controller_lock(root: Path) -> Iterator[None]:
             fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
-def _stat(pid: int) -> tuple[str, int, int, int] | None:
+def _proc_fields(pid: int) -> list[str] | None:
     try:
-        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
-        return fields[0], int(fields[2]), int(fields[3]), int(fields[19])
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
     except (FileNotFoundError, ProcessLookupError):
         return None
+
+
+def _stat(pid: int) -> tuple[str, int, int, int] | None:
+    fields = _proc_fields(pid)
+    if fields is None:
+        return None
+    return fields[0], int(fields[2]), int(fields[3]), int(fields[19])
+
+
+def process_tree_identities(roots: set[int], previous: dict[int, int]) -> dict[int, int]:
+    """Observe live workers and descendants, including children in their own sessions."""
+    if not roots:
+        return {}
+    living = {}
+    for path in Path("/proc").iterdir():
+        if path.name.isdigit() and (fields := _proc_fields(int(path.name))) and fields[0] != "Z":
+            living[int(path.name)] = (int(fields[1]), int(fields[19]))
+    owned = {
+        pid
+        for pid in roots
+        if pid in living and previous.get(pid, living[pid][1]) == living[pid][1]
+    }
+    while True:
+        children = {pid for pid, (parent, _) in living.items() if parent in owned}
+        if children <= owned:
+            return {pid: living[pid][1] for pid in owned}
+        owned.update(children)
+
+
+def live_identities(identities: dict[int, int]) -> list[int]:
+    """Check the recorded start time so a recycled PID is never counted as the worker."""
+    return [
+        pid
+        for pid, start in identities.items()
+        if (fields := _proc_fields(pid)) and fields[0] != "Z" and int(fields[19]) == start
+    ]
+
+
+def stop_identities(identities: dict[int, int], grace_seconds: float = 0.5) -> bool:
+    """Stop recorded descendants that outlive the framework's own cancellation."""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        for pid in live_identities(identities):
+            try:
+                fd = os.pidfd_open(pid)
+            except ProcessLookupError:
+                continue
+            try:
+                if live_identities({pid: identities[pid]}):
+                    signal.pidfd_send_signal(fd, sig)
+            except (PermissionError, ProcessLookupError):
+                pass
+            finally:
+                os.close(fd)
+        deadline = time.monotonic() + grace_seconds
+        while time.monotonic() < deadline:
+            if not live_identities(identities):
+                return True
+            time.sleep(0.02)
+    return not live_identities(identities)
 
 
 def process_identity(pid: int) -> dict[str, int | str]:

@@ -22,7 +22,7 @@
 </div>
 
 > **Project status · The offline multi-agent benchmark matrix is runnable**
-> Six tasks cover parallel work, handoff, and failure recovery. Two simulated execution paths produce an independently graded report for all 36 runs. CrewAI has passed a loopback model probe, and the pinned BB build has passed a no-model draft confirmation and cancellation probe. The live comparison still depends on BB task-tool access and verified remote termination.
+> Six tasks cover parallel work, handoff, and failure recovery. Native BB and CrewAI passed a joint CLI exercise against a loopback model fixture and completed a 36-run comparison using the same locally served model. The report records native project outcomes, independent artifact scores, gateway usage, and timeout cleanup evidence.
 
 ## Quick start (no real model calls)
 

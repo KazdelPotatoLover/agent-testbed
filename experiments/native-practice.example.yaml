@@ -1,0 +1,30 @@
+name: native-framework-practice
+suite: ../suites/framework-benchmark/practice.yaml
+grading: ../tests/fixtures/grading/framework-benchmark/practice.yaml
+systems:
+  - bb
+  - crewai
+system_profiles:
+  bb:
+    adapter: bb-local
+    version: ff5d9e4
+    coordination: concerto
+    local_bb:
+      binary: ../.tools/bb-main-probe/bb
+      extension: ../.tools/bb-main-probe/bb-extension.ts
+      pi_install: ../.tools/bb-main-probe/pi-install
+  crewai:
+    adapter: crewai
+    version: 1.15.51
+    python: ../.tools/crewai-benchmark/bin/python
+    role_prompt: Use the supplied materials and work with the other roles to complete the task.
+model_profile:
+  model: replace-with-frozen-model-id
+  base_url: http://127.0.0.1:8010/v1
+  api_key_env: TESTBED_MODEL_API_KEY
+execution:
+  mode: live-benchmark
+  wall_time_seconds: 90
+limits:
+  real_model_requests: null
+  experiment_total_tokens: null

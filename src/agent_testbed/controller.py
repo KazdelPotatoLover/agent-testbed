@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from agent_testbed.bb_benchmark import run_bb_fixture
+from agent_testbed.bb_contracts import BB_MAIN_SOURCE_COMMIT
 from agent_testbed.benchmark_tasks import collect_tools
 from agent_testbed.config import LoadedExperiment, load_experiment
 from agent_testbed.contracts import RunResult, RunSpec, TaskSpec, WorkerOutcome, WorkerRequest
@@ -54,6 +55,12 @@ def _verify_model_run(loaded: LoadedExperiment, allow_model: bool) -> None:
         )
     if not os.environ.get(profile.api_key_env):
         raise TestbedError(f"Missing credential reference {profile.api_key_env}")
+    for system in loaded.config.system_profiles.values():
+        if system.adapter == "bb-local" and system.version not in {
+            BB_MAIN_SOURCE_COMMIT,
+            BB_MAIN_SOURCE_COMMIT[:7],
+        }:
+            raise TestbedError("Managed BB requires the verified mainline build")
 
 
 def run_experiment(
@@ -159,6 +166,15 @@ def _drive(root: Path, store: StateStore, loaded: LoadedExperiment) -> None:
         attempt = _attempt_path(root, claim)
         task = tasks[claim["spec"]["task_id"]]
         system = loaded.config.system_profiles.get(claim["spec"]["system_id"])
+        if system and system.local_bb:
+            parent = Path(store.bundle()["config_path"]).parent
+            paths = {
+                key: str((parent / value).resolve())
+                for key, value in system.local_bb.model_dump().items()
+                if key in {"binary", "extension", "pi_install"}
+            }
+            local_bb = system.local_bb.model_copy(update=paths)
+            system = system.model_copy(update={"local_bb": local_bb})
         try:
             stage_inputs(task.spec, task.root, attempt / "work" / "inputs")
         except (OSError, TestbedError) as exc:
@@ -212,6 +228,9 @@ def _run_worker(
         }
     )
     python = sys.executable
+    if request.system and request.system.adapter in {"crewai", "bb-local"}:
+        assert request.model_profile
+        environment["TESTBED_ACTIVE_MODEL_KEY"] = os.environ[request.model_profile.api_key_env]
     if request.system and request.system.adapter == "crewai":
         assert request.model_profile
         if request.system.python:
@@ -223,7 +242,6 @@ def _run_worker(
         environment.update(
             {
                 "PYTHONPATH": str(Path(__file__).absolute().parents[1]),
-                "TESTBED_ACTIVE_MODEL_KEY": os.environ[request.model_profile.api_key_env],
                 "CREWAI_DISABLE_TELEMETRY": "true",
                 "OTEL_SDK_DISABLED": "true",
             }
@@ -281,7 +299,7 @@ def _run_worker(
                 process.stdin.close()
             except BrokenPipeError:
                 pass
-        _monitor(store, claim, process)
+        _monitor(store, claim, process, managed_bb=bool(request.system and request.system.local_bb))
         _collect(root, store, claim)
     except BaseException:
         if process.stdin and not process.stdin.closed:
@@ -295,7 +313,11 @@ def _run_worker(
 
 
 def _monitor(
-    store: StateStore, claim: dict[str, Any], process: subprocess.Popen[bytes] | None = None
+    store: StateStore,
+    claim: dict[str, Any],
+    process: subprocess.Popen[bytes] | None = None,
+    *,
+    managed_bb: bool = False,
 ) -> None:
     row = store.attempt(claim)
     if not row["worker_identity"]:
@@ -318,6 +340,12 @@ def _monitor(
                 store.stop(claim, "timed_out")
             row = store.attempt(claim)
             leader_gone = int(identity["pid"]) not in members
+            if managed_bb and row["stop_reason"] and not leader_gone:
+                stop_path = _attempt_path(store.root, claim) / "stop-request.json"
+                ensure_json(stop_path, {"reason": row["stop_reason"]})
+                if time.time() - stop_path.stat().st_mtime < 24:
+                    time.sleep(POLL_SECONDS)
+                    continue
             if row["stop_reason"] or leader_gone:
                 if not stop_group(identity):
                     raise TestbedError("Worker process group did not stop")
@@ -332,14 +360,16 @@ def _monitor(
 
 def _reconcile(root: Path, store: StateStore) -> None:
     for claim in store.active_claims():
+        managed_bb = False
         request_path = _attempt_path(root, claim) / "request.json"
         if request_path.is_file():
             request = WorkerRequest.model_validate(read_json(request_path))
+            managed_bb = bool(request.system and request.system.local_bb)
             if request.system and request.system.adapter == "bb-fixture":
                 if not _run_remote(root, store, claim, request):
                     raise TestbedError("BB attempt could not be reconciled; see experiment status")
                 continue
-        _monitor(store, claim)
+        _monitor(store, claim, managed_bb=managed_bb)
         _collect(root, store, claim, error="Interrupted worker has no committed outcome")
     _write_experiment_manifest(root, store)
 
@@ -394,12 +424,16 @@ def _collect(
             task, attempt / "work" / "output", snapshot_path, spec.run_id, claim["attempt_id"]
         )
         reason = row["stop_reason"] or (outcome.execution_status if outcome else "infra_error")
+        completion_epoch = (
+            outcome.finished_at_epoch
+            if outcome and outcome.finished_at_epoch is not None
+            else time.time()
+        )
         if (
             request
             and request.deadline is not None
             and outcome
-            and outcome.finished_at_epoch is not None
-            and outcome.finished_at_epoch >= request.deadline
+            and completion_epoch >= request.deadline
             and reason not in {"cancelled", "infra_error"}
         ):
             reason = "timed_out"
@@ -413,6 +447,18 @@ def _collect(
             for name in ("tool-events.json", "framework-log.json")
             if (attempt / name).is_file()
         }
+        cleanup = outcome.cleanup_status if outcome else None
+        if cleanup is None:
+            cleanup = (
+                "unknown"
+                if request and request.system and request.system.local_bb and row["worker_identity"]
+                else "confirmed"
+            )
+        cleanup_seconds = outcome.cleanup_seconds if outcome else None
+        if request and request.deadline is not None and reason == "timed_out":
+            if cleanup_seconds is None:
+                cleanup_seconds = max(0.0, completion_epoch - request.deadline)
+            completion_epoch = min(completion_epoch, request.deadline)
         result = RunResult(
             run=spec,
             attempt_id=claim["attempt_id"],
@@ -420,19 +466,12 @@ def _collect(
             self_reported_success=outcome.self_reported_success if outcome else None,
             started_at=row["started_at"],
             finished_at=now(),
-            elapsed_seconds=max(
-                0.0,
-                (
-                    outcome.finished_at_epoch
-                    if outcome and outcome.finished_at_epoch
-                    else time.time()
-                )
-                - executed_at,
-            ),
+            elapsed_seconds=max(0.0, completion_epoch - executed_at),
             inspect_log=outcome.inspect_log if outcome else None,
             snapshot=str((snapshot_path / "manifest.json").relative_to(root)),
             usage=outcome.usage if outcome else None,
-            cleanup_status="confirmed",
+            cleanup_status=cleanup,
+            cleanup_seconds=cleanup_seconds,
             error=outcome.error if outcome else error or f"Worker stopped: {reason}",
             tool_events=(
                 str((attempt / "tool-events.json").relative_to(root))
@@ -468,6 +507,7 @@ def _collect(
             "snapshot_sha256": sha256_file(manifest_path),
         },
         result.execution_status,
+        cleanup_status=result.cleanup_status,
     )
 
 

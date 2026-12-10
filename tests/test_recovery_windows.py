@@ -25,12 +25,12 @@ def test_crash_after_result_publication_reuses_same_attempt(
     original = StateStore.finish
     called = False
 
-    def crash_once(self, claim, entry, outcome):
+    def crash_once(self, claim, entry, outcome, *, cleanup_status="confirmed"):
         nonlocal called
         if not called:
             called = True
             raise RuntimeError("crash before transaction commit")
-        return original(self, claim, entry, outcome)
+        return original(self, claim, entry, outcome, cleanup_status=cleanup_status)
 
     monkeypatch.setattr(StateStore, "finish", crash_once)
     with pytest.raises(RuntimeError, match="transaction commit"):

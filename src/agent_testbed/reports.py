@@ -174,6 +174,7 @@ def report_experiment(root: Path, score_batch: Path | None = None) -> Path:
                 "repeat_index": result.run.repeat_index,
                 "execution_status": result.execution_status,
                 "cleanup_status": result.cleanup_status,
+                "cleanup_seconds": result.cleanup_seconds,
                 "self_reported_success": result.self_reported_success,
                 "score_status": score_status,
                 "verdict": _verdict(result.execution_status, score_status),
@@ -368,8 +369,9 @@ def report_experiment(root: Path, score_batch: Path | None = None) -> Path:
             "",
             "## Per-run evidence",
             "",
-            "| Task | Repeat | System | Execution | Result | Seconds | Model tokens | Evidence |",
-            "|---|---:|---|---|---|---:|---:|---|",
+            "| Task | Repeat | System | Execution | Result | Seconds | Cleanup seconds | "
+            "Model tokens | Evidence |",
+            "|---|---:|---|---|---|---:|---:|---:|---|",
         ]
     )
     for row in rows:
@@ -378,9 +380,11 @@ def report_experiment(root: Path, score_batch: Path | None = None) -> Path:
             if row[key]:
                 relative = os.path.relpath(root / row[key], report)
                 links.append(f"[{key}](<{relative}>)")
+        cleanup_value = _seconds(row["cleanup_seconds"])
         lines.append(
             f"| {_md(row['task_id'])} | {row['repeat_index']} | {_md(row['system_id'])} "
             f"| {row['execution_status']} | {row['verdict']} | {row['elapsed_seconds']:.2f} "
+            f"| {cleanup_value} "
             f"| {row['model_tokens'] if row['model_tokens'] is not None else 'unknown'} "
             f"| {' · '.join(links)} |"
         )

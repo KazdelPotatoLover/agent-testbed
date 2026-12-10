@@ -108,14 +108,21 @@ class ModelProfile(Contract):
         return value
 
 
+class LocalBB(Contract):
+    binary: str = Field(min_length=1)
+    extension: str = Field(min_length=1)
+    pi_install: str = Field(min_length=1)
+
+
 class SystemProfile(Contract):
-    adapter: Literal["local-fixture", "bb-fixture", "crewai", "bb"]
+    adapter: Literal["local-fixture", "bb-fixture", "crewai", "bb", "bb-local"]
     version: str = Field(min_length=1)
     coordination: Literal["commander", "concerto"] | None = None
     python: str | None = None
     role_prompt: str | None = None
     bb_url: str | None = None
     bb_token_env: str | None = Field(default=None, pattern=r"^[A-Z_][A-Z0-9_]*$")
+    local_bb: LocalBB | None = None
 
     @model_validator(mode="after")
     def check_adapter(self) -> "SystemProfile":
@@ -125,6 +132,10 @@ class SystemProfile(Contract):
             raise ValueError("BB needs a dedicated origin and credential reference")
         if self.adapter == "crewai" and not self.role_prompt:
             raise ValueError("CrewAI needs a frozen role prompt")
+        if self.adapter == "bb-local" and (not self.local_bb or self.coordination != "concerto"):
+            raise ValueError("Local BB requires a managed Concerto deployment")
+        if self.adapter != "bb-local" and self.local_bb:
+            raise ValueError("Local BB paths require the bb-local adapter")
         return self
 
 
@@ -160,7 +171,7 @@ class ExperimentConfig(Contract):
             if set(self.systems) != self.system_profiles.keys():
                 raise ValueError("Every benchmark system needs exactly one frozen profile")
             live = self.execution.mode == "live-benchmark"
-            allowed = {"bb", "crewai"} if live else {"bb-fixture", "local-fixture"}
+            allowed = {"bb", "bb-local", "crewai"} if live else {"bb-fixture", "local-fixture"}
             if {profile.adapter for profile in self.system_profiles.values()} - allowed:
                 raise ValueError("System adapters must match the experiment mode")
             if live != (self.model_profile is not None):
@@ -250,6 +261,7 @@ class RunResult(Contract):
     tool_events: str | None = None
     framework_log: str | None = None
     evidence_hashes: dict[str, str] = Field(default_factory=dict)
+    cleanup_seconds: float | None = Field(default=None, ge=0)
     execution_started_at_epoch: float | None = None
     submission_history: SubmissionHistory | None = None
 
@@ -273,6 +285,8 @@ class WorkerOutcome(Contract):
     usage: Usage | None
     error: str | None = None
     finished_at_epoch: float | None = None
+    cleanup_status: Literal["confirmed", "unknown"] | None = None
+    cleanup_seconds: float | None = Field(default=None, ge=0)
 
 
 class RuleResult(Contract):

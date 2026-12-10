@@ -7,6 +7,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from agent_testbed.contracts import Contract
 
 BB_SOURCE_COMMIT = "c477e906aabe5e24bac32ebd9f1918e83aca8881"
+BB_MAIN_SOURCE_COMMIT = "ff5d9e4cc13b5f92b4b6b2b0aedae24abe9aba46"
+BB_VERIFIED_BUILDS = {
+    version: source
+    for source in (BB_SOURCE_COMMIT, BB_MAIN_SOURCE_COMMIT)
+    for version in (source, source[:7])
+}
 
 
 class BBWire(BaseModel):
@@ -115,7 +121,9 @@ class BBUsage(BBWire):
 
 
 class BBHandle(Contract):
-    source_commit: str = Field(default=BB_SOURCE_COMMIT, pattern=f"^{BB_SOURCE_COMMIT}$")
+    source_commit: str = Field(
+        default=BB_SOURCE_COMMIT, pattern=f"^({BB_SOURCE_COMMIT}|{BB_MAIN_SOURCE_COMMIT})$"
+    )
     origin: str
     run_id: str = Field(min_length=1)
     board_id: str = Field(pattern=r"^BB-[0-9]+$")

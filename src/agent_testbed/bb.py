@@ -13,6 +13,7 @@ from pydantic import BaseModel, SecretStr, ValidationError
 
 from agent_testbed.bb_contracts import (
     BB_SOURCE_COMMIT,
+    BB_VERIFIED_BUILDS,
     BBActivity,
     BBArtifact,
     BBCall,
@@ -190,7 +191,7 @@ class BBHttpAdapter:
         return BBCapabilities()
 
     def verify_version(self, expected_build_version: str) -> None:
-        if expected_build_version not in {BB_SOURCE_COMMIT, BB_SOURCE_COMMIT[:7]}:
+        if expected_build_version not in BB_VERIFIED_BUILDS:
             raise BBError("BB build is not the source version inspected for this adapter")
         version, _ = self.client.data("GET", "api/version")
         if not isinstance(version, dict) or version.get("version") != expected_build_version:
@@ -205,7 +206,13 @@ class BBHttpAdapter:
         expected_build_version: str,
     ) -> BBHandle:
         self.verify_version(expected_build_version)
-        handle = BBHandle(origin=self.client.origin, run_id=run_id, board_id=board_id, mode=mode)
+        handle = BBHandle(
+            origin=self.client.origin,
+            run_id=run_id,
+            board_id=board_id,
+            mode=mode,
+            source_commit=BB_VERIFIED_BUILDS[expected_build_version],
+        )
         coordination = self._model(BBCoordination, self.client.board_data(board_id, "coordination"))
         if coordination.mode != mode or (
             mode == "commander" and coordination.commander_session is not True
@@ -221,6 +228,7 @@ class BBHttpAdapter:
         journal: Path,
         *,
         expected_build_version: str = BB_SOURCE_COMMIT[:7],
+        task_models: tuple[str, ...] = (),
     ) -> BBHandle:
         """Create only a guided draft; never initializes discussion or confirms execution.
 
@@ -230,12 +238,14 @@ class BBHttpAdapter:
         journal = journal.resolve()
         journal.mkdir(parents=True, exist_ok=True)
         key = digest([self.client.origin, run_id])
-        intent = {
+        intent: dict[str, Any] = {
             "origin": self.client.origin,
             "run_id": run_id,
             "mode": mode,
             "instruction": instruction,
         }
+        if task_models or expected_build_version not in {BB_SOURCE_COMMIT, BB_SOURCE_COMMIT[:7]}:
+            intent.update(build=expected_build_version, task_models=list(task_models))
         with controller_lock(journal):
             intent_path, handle_path = (
                 journal / f"{key}.intent.json",
@@ -259,6 +269,7 @@ class BBHttpAdapter:
                     "guided": True,
                     "original": instruction,
                     "coordination_mode": mode,
+                    **({"task_models": list(task_models)} if task_models else {}),
                 },
             )
             if not isinstance(data, dict) or not isinstance(data.get("id"), str):
@@ -272,6 +283,7 @@ class BBHttpAdapter:
                     "run_id": run_id,
                     "board_id": data["id"],
                     "mode": mode,
+                    "source_commit": BB_VERIFIED_BUILDS[expected_build_version],
                 },
             )
             write_json_new(handle_path, handle.model_dump())
@@ -285,7 +297,7 @@ class BBHttpAdapter:
             raise BBError("BB response does not match the pinned API contract") from None
 
     def _scope(self, handle: BBHandle) -> str:
-        if handle.origin != self.client.origin or handle.source_commit != BB_SOURCE_COMMIT:
+        if handle.origin != self.client.origin or handle.source_commit not in BB_VERIFIED_BUILDS:
             raise BBError("Remote handle belongs to another origin or source contract")
         return _id(handle.board_id, board=True)
 

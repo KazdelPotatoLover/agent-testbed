@@ -45,3 +45,23 @@ unshare -Urn bash -c 'ip link set lo up && TESTBED_BB_BINARY="$1" uv run --no-sy
 ```
 
 探针使用临时数据目录、进程自己的短期凭据、回环地址以及 `concerto` 模式。它验证真实 BB 服务的版本、草稿创建、目标确认、同一确认的恢复和取消请求。探针关闭外部基础设施与价格同步，只观察控制接口。正式实验还需要专用 BB worker 环境、双方共同的模型和任务工具，以及跨 worker 与模型端点的停止证据。
+
+## 在同一 CLI 联调原生 BB 和 CrewAI
+
+[双框架练习配置](../experiments/native-practice.example.yaml) 使用 BB 主线 `ff5d9e4` 的二进制和同一版本的 `bb-extension.ts`。构建标签使用 `-ldflags '-X bb/bizlogic/server.BuildVersion=ff5d9e4'`，Pi 环境在该 BB 版本的 `pi-agent` 目录用锁文件安装，CrewAI 使用上文的锁定环境。配置里的文件路径相对于 YAML 所在目录解析。
+
+本地 `bb-local` 适配器为每次尝试启动单独的 BB 服务和回环工具入口，使用 bubblewrap 承载 Concerto worker。BB 和 CrewAI 复用材料读取、故障注入、提交回执和评分，使用同一模型配置。BB 运行通过原生项目完成信号结束，报告同时保存 BB 项目状态、各任务 workspace 和外部评分。到达时限后关闭提交，再请求取消并记录清理用时。
+
+要复跑无付费接口的验收，在仓库根目录设置安装路径后执行以下命令。测试在隔离的回环网络里创建自己的模拟模型端点。
+
+```bash
+export TESTBED_BB_MAIN_BINARY=/absolute/path/to/bb
+export TESTBED_BB_MAIN_EXTENSION=/absolute/path/to/ff5d9e4/extension/bb-extension.ts
+export TESTBED_BB_MAIN_PI_INSTALL=/absolute/path/to/ff5d9e4/pi-agent
+export TESTBED_CREWAI_PYTHON="$PWD/.tools/crewai-benchmark/bin/python"
+unshare -Urn bash -c 'ip link set lo up && uv run --no-sync pytest -q tests/test_native_benchmark.py'
+```
+
+验收覆盖正式套件的六道题，包括并行、交接和两种工具故障；另有双框架对称的控制器重启、超时 worker 回收和模型连接断开测试。重启用例核对原尝试和原截止时间，BB 还核对原项目句柄。模型响应由测试脚本提供，用来验证框架和评测链路。
+
+真实模型试跑使用同一配置的获授权端点和凭据引用，也可以在回环地址使用本地推理服务。固定模型快照、推理参数和每题时限后，将练习配置的 suite 与 grading 分别切到正式套件的 `suite.yaml` 和 `grading.yaml`，并设置 `repeats: 3`。先验证同一端点的在途请求终止，再执行 36 项矩阵。
