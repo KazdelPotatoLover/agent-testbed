@@ -60,6 +60,10 @@ class TaskTools:
                 "CREATE TABLE IF NOT EXISTS receipts (sequence INTEGER PRIMARY KEY, "
                 "metadata TEXT NOT NULL)"
             )
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS submission_files (sequence INTEGER NOT NULL, "
+                "path TEXT NOT NULL, content TEXT NOT NULL, PRIMARY KEY (sequence,path))"
+            )
 
     @contextmanager
     def _transaction(self) -> Iterator[sqlite3.Connection]:
@@ -123,6 +127,10 @@ class TaskTools:
                 }
             db.execute("DELETE FROM artifacts")
             db.executemany("INSERT INTO artifacts VALUES(?,?)", files.items())
+            db.executemany(
+                "INSERT INTO submission_files VALUES(?,?,?)",
+                ((sequence, path, content) for path, content in files.items()),
+            )
             metadata = canonical({"version": sequence, "artifacts": artifacts}).decode("utf-8")
             db.execute("INSERT INTO receipts VALUES(?,?)", (sequence, metadata))
 
@@ -137,6 +145,35 @@ class TaskTools:
     def accepted_artifacts(self) -> dict[str, str]:
         with self._transaction() as db:
             return dict(db.execute("SELECT path,content FROM artifacts").fetchall())
+
+    def submissions(self) -> tuple[list[tuple[int, float, dict[str, bytes]]], bool]:
+        with self._transaction() as db:
+            history = []
+            complete = True
+            for receipt in db.execute(
+                "SELECT sequence,at,metadata FROM receipts JOIN events USING(sequence) "
+                "ORDER BY sequence"
+            ):
+                sequence = receipt["sequence"]
+                files = {
+                    row["path"]: row["content"].encode()
+                    for row in db.execute(
+                        "SELECT path,content FROM submission_files WHERE sequence=?", (sequence,)
+                    )
+                }
+                if not files:
+                    # Journals produced before snapshot capture only retained the final payload.
+                    complete = False
+                    continue
+                artifacts = json.loads(receipt["metadata"])["artifacts"]
+                if files.keys() != artifacts.keys() or any(
+                    len(content) != artifacts[path]["size"]
+                    or hashlib.sha256(content).hexdigest() != artifacts[path]["sha256"]
+                    for path, content in files.items()
+                ):
+                    raise TestbedError("Submission bytes disagree with the immutable receipt")
+                history.append((sequence, receipt["at"], files))
+            return history, complete
 
     def events(self) -> list[dict[str, Any]]:
         with self._transaction() as db:

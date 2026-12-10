@@ -24,6 +24,10 @@ def _md(value: str) -> str:
     return value.replace("|", "\\|").replace("<", "&lt;").replace(">", "&gt;").replace("\n", " ")
 
 
+def _seconds(value: float | None) -> str:
+    return f"{value:.2f}" if value is not None else "—"
+
+
 def _verdict(execution: str, score: str) -> str:
     if execution == "cancelled":
         return "incomplete"
@@ -37,6 +41,7 @@ def _verdict(execution: str, score: str) -> str:
 def _outcome_counts(rows: list[dict[str, Any]]) -> dict[str, Any]:
     counts = Counter(row["verdict"] for row in rows)
     valid = counts["passed"] + counts["failed"]
+    artifacts = [row["artifact_passed"] for row in rows if row.get("artifact_passed") is not None]
     return {
         "planned_runs": len(rows),
         "passed": counts["passed"],
@@ -46,6 +51,9 @@ def _outcome_counts(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "unscored": counts["unscored"],
         "valid_runs": valid,
         "pass_rate": counts["passed"] / valid if valid else None,
+        "artifact_passed": sum(artifacts),
+        "artifact_scored": len(artifacts),
+        "artifact_pass_rate": sum(artifacts) / len(artifacts) if artifacts else None,
         "failure_reasons": dict(
             Counter(row["failure_reason"] for row in rows if row.get("failure_reason"))
         ),
@@ -68,6 +76,49 @@ def _failure_reason(result: RunResult, score: ScoreResult | None) -> str | None:
             return "missing_artifact"
         return "incorrect_artifact"
     return None
+
+
+def _submission_metrics(result: RunResult, score: ScoreResult | None) -> dict[str, Any]:
+    history = result.submission_history
+    grades = score.submission_scores if score else None
+    first = None
+    artifact_passed = None
+    if grades is not None and history:
+        first = next((item for item in grades if item.status == "passed"), None)
+        if first or (not history.complete and score and score.status == "passed"):
+            artifact_passed = True
+        elif history.complete and all(item.status != "grader_error" for item in grades):
+            artifact_passed = False
+        if not history.complete or (
+            first
+            and any(
+                item.status == "grader_error"
+                and item.submission.sequence < first.submission.sequence
+                for item in grades
+            )
+        ):
+            first = None
+    elif score and history is None and score.status != "grader_error":
+        artifact_passed = score.status == "passed"
+    started = result.execution_started_at_epoch
+    return {
+        "artifact_passed": artifact_passed,
+        "submission_history_complete": history.complete if history else None,
+        "submissions": [
+            {
+                **item.submission.model_dump(),
+                "snapshot_id": item.snapshot_id,
+                "status": item.status,
+            }
+            for item in grades or []
+        ],
+        "first_qualified_submission": first.submission.sequence if first else None,
+        "first_qualified_submission_seconds": (
+            max(0.0, first.submission.received_at_epoch - started)
+            if first and started is not None
+            else None
+        ),
+    }
 
 
 def report_experiment(root: Path, score_batch: Path | None = None) -> Path:
@@ -107,6 +158,7 @@ def report_experiment(root: Path, score_batch: Path | None = None) -> Path:
         score_and_path = scores.get(result.run.run_id)
         score = score_and_path[0] if score_and_path else None
         score_status = score.status if score else "unscored"
+        submissions = _submission_metrics(result, score)
         usage = result.usage
         tokens = (
             usage.input_tokens + usage.output_tokens
@@ -142,6 +194,7 @@ def report_experiment(root: Path, score_batch: Path | None = None) -> Path:
                 "tool_events": result.tool_events,
                 "framework_log": result.framework_log,
                 "score": str(score_and_path[1].relative_to(root)) if score_and_path else None,
+                **submissions,
             }
         )
     recorded_ids = {row["run_id"] for row in rows}
@@ -267,6 +320,31 @@ def report_experiment(root: Path, score_batch: Path | None = None) -> Path:
             f"| {_md(system)} | {stats['passed']} | {stats['failed']} | {stats['unscored']} "
             f"| {stats['grader_error']} | {stats['model_tokens']} |"
         )
+    if any(row["submission_history_complete"] is not None for row in rows):
+        lines.extend(
+            [
+                "",
+                "## Independent artifact grading",
+                "",
+                "| System | Runs with a qualified artifact |",
+                "|---|---:|",
+            ]
+        )
+        for system, stats in summary["systems"].items():
+            artifacts = f"{stats['artifact_passed']}/{stats['artifact_scored']}"
+            lines.append(f"| {_md(system)} | {artifacts} |")
+        lines.extend(
+            [
+                "",
+                "| Task | System | Repeat | First qualified submission (s) |",
+                "|---|---|---:|---:|",
+            ]
+        )
+        for row in rows:
+            lines.append(
+                f"| {_md(row['task_id'])} | {_md(row['system_id'])} | "
+                f"{row['repeat_index']} | {_seconds(row['first_qualified_submission_seconds'])} |"
+            )
     if summary["scenarios"]:
         lines.extend(
             [

@@ -30,6 +30,17 @@ def freeze_outputs(
     task: TaskSpec, output: Path, target: Path, run_id: str, attempt_id: str
 ) -> Snapshot:
     if target.exists():
+        return freeze_files({}, target, run_id, attempt_id)
+    files = {}
+    for spec in task.outputs:
+        source = contained_path(output, spec.path)
+        if source.exists():
+            files[spec.path] = read_bytes(source)
+    return freeze_files(files, target, run_id, attempt_id)
+
+
+def freeze_files(files: dict[str, bytes], target: Path, run_id: str, attempt_id: str) -> Snapshot:
+    if target.exists():
         manifest = target / "manifest.json"
         snapshot = verify_snapshot(manifest, sha256_file(manifest))
         if snapshot.run_id != run_id or snapshot.attempt_id != attempt_id:
@@ -38,14 +49,10 @@ def freeze_outputs(
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = Path(tempfile.mkdtemp(prefix=".snapshot-", dir=target.parent))
     artifacts = []
-    for spec in task.outputs:
-        source = contained_path(output, spec.path)
-        if not source.exists():
-            continue
-        data = read_bytes(source)
-        destination = contained_path(temporary / "artifacts", spec.path)
+    for path, data in files.items():
+        destination = contained_path(temporary / "artifacts", path)
         write_new(destination, data)
-        artifacts.append(Artifact(path=spec.path, sha256=sha256_file(destination), size=len(data)))
+        artifacts.append(Artifact(path=path, sha256=sha256_file(destination), size=len(data)))
     snapshot = Snapshot(
         snapshot_id=identifier("snapshot"),
         run_id=run_id,

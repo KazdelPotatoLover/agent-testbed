@@ -11,7 +11,14 @@ from jsonschema.exceptions import SchemaError
 from jsonschema.exceptions import ValidationError as SchemaValidationError
 
 from agent_testbed.config import load_grading
-from agent_testbed.contracts import GradingSpec, RuleResult, RunResult, ScoreResult, TaskSpec
+from agent_testbed.contracts import (
+    GradingSpec,
+    RuleResult,
+    RunResult,
+    ScoreResult,
+    SubmissionScore,
+    TaskSpec,
+)
 from agent_testbed.io import (
     TestbedError,
     canonical,
@@ -46,6 +53,8 @@ def _score_one(
     snapshot_hash: str,
     grading: GradingSpec,
     grading_root: Path,
+    *,
+    snapshot_path: str | None = None,
 ) -> ScoreResult:
     score_id = identifier("score")
     rule_results: list[RuleResult] = []
@@ -53,7 +62,7 @@ def _score_one(
     error = None
     status: Literal["passed", "failed", "grader_error"] = "grader_error"
     try:
-        manifest_path = contained_path(root, result.snapshot)
+        manifest_path = contained_path(root, snapshot_path or result.snapshot)
         snapshot = verify_snapshot(manifest_path, snapshot_hash)
         snapshot_id = snapshot.snapshot_id
         if snapshot.run_id != result.run.run_id or snapshot.attempt_id != result.attempt_id:
@@ -145,6 +154,28 @@ def score_experiment(root: Path, grading_path: Path) -> Path:
             grading,
             grading_path.parent,
         )
+        if result.submission_history is not None:
+            submission_scores = []
+            for submission in result.submission_history.snapshots:
+                item = _score_one(
+                    root,
+                    result,
+                    tasks[result.run.task_id],
+                    submission.sha256,
+                    grading,
+                    grading_path.parent,
+                    snapshot_path=submission.snapshot,
+                )
+                submission_scores.append(
+                    SubmissionScore(
+                        submission=submission,
+                        snapshot_id=item.snapshot_id,
+                        status=item.status,
+                        rules=item.rules,
+                        error=item.error,
+                    )
+                )
+            score = score.model_copy(update={"submission_scores": submission_scores})
         score_path = batch / f"{score.score_id}.json"
         write_json_new(score_path, score.model_dump())
         entries.append(

@@ -5,10 +5,37 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
+from agent_testbed import bb_benchmark
+from agent_testbed.benchmark_tasks import fixture_delivery
 from agent_testbed.cli import app
+from agent_testbed.contracts import WorkerRequest
+from agent_testbed.task_tools import TaskTools
 
 ROOT = Path(__file__).resolve().parents[1]
 SMOKE = ROOT / "experiments/smoke-benchmark.yaml"
+
+
+def test_first_qualified_submission_survives_a_later_overwrite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def submit_three(request: WorkerRequest, tools: TaskTools) -> None:
+        correct = fixture_delivery(request, tools)
+        tools.submit_artifacts({"totals.csv": "order,total\nA,0\n"})
+        tools.submit_artifacts(correct)
+        tools.submit_artifacts({"totals.csv": "order,total\nA,99\n"})
+
+    monkeypatch.setattr(bb_benchmark, "execute_fixture", submit_three)
+    run = CliRunner().invoke(app, ["run", str(SMOKE), "--output", str(tmp_path)])
+    assert run.exit_code == 0, run.output
+    index = json.loads(run.output)
+    row = json.loads(Path(index["report"]).with_suffix(".json").read_text())["rows"][0]
+    assert row["score_status"] == "failed"
+    assert row["artifact_passed"] is True
+    assert row["first_qualified_submission_seconds"] >= 0
+    assert [sample["status"] for sample in row["submissions"]] == ["failed", "passed", "failed"]
+    assert row["first_qualified_submission"] == row["submissions"][1]["sequence"]
+    frozen = Path(index["experiment"]) / row["submissions"][1]["snapshot"]
+    assert (frozen.parent / "artifacts" / "totals.csv").read_text() != "order,total\nA,99\n"
 
 
 def test_recovery_task_runs_on_both_execution_paths(tmp_path: Path) -> None:

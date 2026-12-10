@@ -7,8 +7,9 @@ from collections import defaultdict
 from collections.abc import Sequence
 from pathlib import Path
 
-from agent_testbed.contracts import WorkerRequest
-from agent_testbed.io import TestbedError, contained_path, ensure_json, write_new
+from agent_testbed.contracts import SubmissionHistory, SubmissionSnapshot, WorkerRequest
+from agent_testbed.io import TestbedError, contained_path, ensure_json, sha256_file, write_new
+from agent_testbed.storage import freeze_files
 from agent_testbed.task_tools import TaskToolError, TaskTools
 
 
@@ -27,7 +28,7 @@ def open_tools(request: WorkerRequest, attempt: Path) -> TaskTools:
     )
 
 
-def collect_tools(request: WorkerRequest, attempt: Path) -> None:
+def collect_tools(request: WorkerRequest, attempt: Path, root: Path) -> SubmissionHistory:
     tools = open_tools(request, attempt)
     tools.close()
     for name, content in tools.accepted_artifacts().items():
@@ -39,6 +40,26 @@ def collect_tools(request: WorkerRequest, attempt: Path) -> None:
         else:
             write_new(path, data)
     ensure_json(attempt / "tool-events.json", tools.events())
+    versions, complete = tools.submissions()
+    snapshots = []
+    for sequence, received_at, files in versions:
+        target = attempt / "submissions" / str(sequence)
+        frozen = freeze_files(files, target, request.run.run_id, request.attempt_id)
+        if {a.path for a in frozen.artifacts} != files.keys() or any(
+            (target / "artifacts" / artifact.path).read_bytes() != files[artifact.path]
+            for artifact in frozen.artifacts
+        ):
+            raise TestbedError("Existing submission snapshot disagrees with the tool receipt")
+        manifest = target / "manifest.json"
+        snapshots.append(
+            SubmissionSnapshot(
+                sequence=sequence,
+                received_at_epoch=received_at,
+                snapshot=str(manifest.relative_to(root)),
+                sha256=sha256_file(manifest),
+            )
+        )
+    return SubmissionHistory(complete=complete, snapshots=snapshots)
 
 
 def _read_with_retry(tools: TaskTools, name: str) -> str:

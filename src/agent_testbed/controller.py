@@ -388,8 +388,7 @@ def _collect(
             if request_path.is_file()
             else None
         )
-        if request and request.system:
-            collect_tools(request, attempt)
+        submissions = collect_tools(request, attempt, root) if request and request.system else None
         snapshot_path = attempt / "snapshot"
         freeze_outputs(
             task, attempt / "work" / "output", snapshot_path, spec.run_id, claim["attempt_id"]
@@ -446,6 +445,8 @@ def _collect(
                 else None
             ),
             evidence_hashes=evidence_hashes,
+            execution_started_at_epoch=executed_at,
+            submission_history=submissions,
         )
         ensure_json(result_path, result.model_dump())
     if (

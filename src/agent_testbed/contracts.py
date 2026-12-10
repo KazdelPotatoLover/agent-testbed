@@ -222,6 +222,18 @@ class Snapshot(Contract):
     artifacts: list[Artifact]
 
 
+class SubmissionSnapshot(Contract):
+    sequence: int = Field(ge=1)
+    received_at_epoch: float
+    snapshot: str
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class SubmissionHistory(Contract):
+    complete: bool
+    snapshots: list[SubmissionSnapshot]
+
+
 class RunResult(Contract):
     run: RunSpec
     attempt_id: str
@@ -238,6 +250,8 @@ class RunResult(Contract):
     tool_events: str | None = None
     framework_log: str | None = None
     evidence_hashes: dict[str, str] = Field(default_factory=dict)
+    execution_started_at_epoch: float | None = None
+    submission_history: SubmissionHistory | None = None
 
 
 class WorkerRequest(Contract):
@@ -268,6 +282,14 @@ class RuleResult(Contract):
     explanation: str
 
 
+class SubmissionScore(Contract):
+    submission: SubmissionSnapshot
+    snapshot_id: str
+    status: Literal["passed", "failed", "grader_error"]
+    rules: list[RuleResult]
+    error: str | None = None
+
+
 class ScoreResult(Contract):
     score_id: str
     run_id: str
@@ -279,3 +301,4 @@ class ScoreResult(Contract):
     status: Literal["passed", "failed", "grader_error"]
     rules: list[RuleResult]
     error: str | None = None
+    submission_scores: list[SubmissionScore] | None = None
