@@ -36,6 +36,7 @@ from agent_testbed.processes import (
     process_identity,
     stop_group,
 )
+from agent_testbed.provenance import freeze_runtime, verify_launch, verify_runtime
 from agent_testbed.sandbox import bubblewrap_command
 from agent_testbed.state import StateStore
 from agent_testbed.storage import freeze_outputs, stage_inputs, verify_snapshot
@@ -72,9 +73,11 @@ def run_experiment(
     root.mkdir(parents=True, exist_ok=False)
     with controller_lock(root):
         runs = [r.model_dump() for r in loaded.matrix(root.name)]
+        provenance_sha256 = freeze_runtime(root, root.name, loaded, config_path)
         bundle = {
             "experiment_id": root.name,
             "config_hash": loaded.fingerprint,
+            "provenance_sha256": provenance_sha256,
             "config_path": str(config_path.resolve()),
             "protocol": "gated-worker-v2",
             "sandbox": loaded.config.execution.sandbox,
@@ -132,6 +135,8 @@ def resume_experiment(
         if store.mode() == "cancelled":
             raise TestbedError("Cancelled experiments cannot be resumed")
         _verify_model_run(loaded, allow_model)
+        if expected := bundle.get("provenance_sha256"):
+            verify_runtime(root, expected, loaded, Path(bundle["config_path"]))
         _reconcile(root, store)
         store.request("running")
         _drive(root, store, loaded)
@@ -162,12 +167,13 @@ def cancel_experiment(root: Path) -> dict[str, Any]:
 
 def _drive(root: Path, store: StateStore, loaded: LoadedExperiment) -> None:
     tasks = {t.spec.task_id: t for t in loaded.tasks}
+    bundle = store.bundle()
     while claim := store.claim_next(identifier("owner")):
         attempt = _attempt_path(root, claim)
         task = tasks[claim["spec"]["task_id"]]
         system = loaded.config.system_profiles.get(claim["spec"]["system_id"])
         if system and system.local_bb:
-            parent = Path(store.bundle()["config_path"]).parent
+            parent = Path(bundle["config_path"]).parent
             paths = {
                 key: str((parent / value).resolve())
                 for key, value in system.local_bb.model_dump().items()
@@ -175,6 +181,13 @@ def _drive(root: Path, store: StateStore, loaded: LoadedExperiment) -> None:
             }
             local_bb = system.local_bb.model_copy(update=paths)
             system = system.model_copy(update={"local_bb": local_bb})
+        try:
+            if system and (expected := bundle.get("provenance_sha256")):
+                verify_launch(root, claim["spec"]["system_id"], expected)
+        except (OSError, TestbedError) as exc:
+            store.stop(claim, "infra_error")
+            _collect(root, store, claim, error=str(exc))
+            break
         try:
             stage_inputs(task.spec, task.root, attempt / "work" / "inputs")
         except (OSError, TestbedError) as exc:
@@ -536,6 +549,8 @@ def _write_experiment_manifest(root: Path, store: StateStore) -> None:
         "run_states": store.status()["runs"],
         "evaluation_mode": bundle.get("evaluation_mode", "mock"),
     }
+    if frozen := bundle.get("provenance_sha256"):
+        manifest["provenance_sha256"] = frozen
     ensure_json(root / "manifests" / f"{digest(manifest)}.json", manifest)
     path = root / "experiment.json"
     if not path.exists() or read_json(path) != manifest:

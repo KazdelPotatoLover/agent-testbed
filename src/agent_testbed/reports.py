@@ -22,6 +22,7 @@ from agent_testbed.io import (
     write_new,
 )
 from agent_testbed.observations import attempt_observation, read_observations
+from agent_testbed.provenance import load_report_provenance
 
 
 def _md(value: str) -> str:
@@ -272,10 +273,15 @@ def _native_metrics(root: Path, result: RunResult, qualified: float | None) -> d
 
 
 def report_experiment(
-    root: Path, score_batch: Path | None = None, *, observations: Path | None = None
+    root: Path,
+    score_batch: Path | None = None,
+    *,
+    observations: Path | None = None,
+    provenance: Path | None = None,
 ) -> Path:
     root = root.resolve()
     manifest = read_json(root / "experiment.json")
+    runtime = load_report_provenance(root, provenance, manifest)
     telemetry = (
         read_observations(root, observations, manifest["experiment_id"]) if observations else None
     )
@@ -386,6 +392,7 @@ def report_experiment(
         "experiment_id": manifest["experiment_id"],
         "created_at": now(),
         "config_hash": manifest.get("config_hash"),
+        "runtime_provenance": runtime[1] if runtime else None,
         "observation_import": (
             {
                 key: telemetry[key]
@@ -459,6 +466,8 @@ def report_experiment(
             "score_batch_sha256": sha256_file(score_batch) if score_batch else None,
             "observations": str(observations.resolve().relative_to(root)) if observations else None,
             "observations_sha256": sha256_file(observations) if observations else None,
+            "runtime_provenance": str(runtime[0].relative_to(root)) if runtime else None,
+            "runtime_provenance_sha256": sha256_file(runtime[0]) if runtime else None,
             "score_ids": [row["score_id"] for row in rows],
         },
     )
@@ -485,6 +494,19 @@ def report_experiment(
             inputs.append(f"[{label}](<{os.path.relpath(source, report)}>)")
     if inputs:
         lines.extend(["", " · ".join(inputs)])
+    if runtime:
+        path, identity = runtime
+        systems = identity["identity"]["systems"]
+        lines.extend(
+            [
+                "",
+                f"[Execution provenance](<{os.path.relpath(path, report)}>) "
+                f"(`{identity['source']}`)",
+            ]
+        )
+        for system, recorded in systems.items():
+            if binary := recorded["files"].get("binary"):
+                lines.append(f"- {_md(system)} binary SHA-256 `{binary['sha256']}`")
     lines.extend(
         [
             "",

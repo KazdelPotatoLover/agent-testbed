@@ -127,6 +127,7 @@ def report(
     experiment: ExperimentPath,
     score_batch: Annotated[Path | None, typer.Option(exists=True, dir_okay=False)] = None,
     observations: Annotated[Path | None, typer.Option(exists=True, dir_okay=False)] = None,
+    provenance: Annotated[Path | None, typer.Option(exists=True, dir_okay=False)] = None,
 ) -> None:
     """Create a new report that pins a scoring batch (latest batch by default)."""
     from agent_testbed.reports import report_experiment
@@ -134,7 +135,10 @@ def report(
     _perform(
         lambda: {
             "report": str(
-                report_experiment(experiment, score_batch, observations=observations) / "summary.md"
+                report_experiment(
+                    experiment, score_batch, observations=observations, provenance=provenance
+                )
+                / "summary.md"
             )
         }
     )
@@ -155,6 +159,17 @@ def observe(
         return {"observations": str(manifest), "report": str(report_root / "summary.md")}
 
     _perform(action)
+
+
+@app.command("provenance")
+def provenance_command(
+    experiment: ExperimentPath,
+    build_hashes: Annotated[Path | None, typer.Option(exists=True, dir_okay=False)] = None,
+) -> None:
+    """Read frozen provenance or attach contemporaneous hashes to a historical experiment."""
+    from agent_testbed.provenance import historical_provenance
+
+    _perform(lambda: {"provenance": str(historical_provenance(experiment, build_hashes))})
 
 
 if __name__ == "__main__":

@@ -76,3 +76,14 @@ unshare -Urn bash -c 'ip link set lo up && uv run --no-sync pytest -q tests/test
 uv run agent-eval observe <experiment-dir> --model-audit <gateway-audit.jsonl>
 uv run agent-eval report <experiment-dir> --observations <observation-manifest.json>
 ```
+
+## 核对执行版本
+
+新实验会生成 `provenance.json`，记录实际 BB 二进制、拓展文件、Pi 安装树摘要、依赖锁、Python 包元数据、评测代码、模型配置和任务评分身份。恢复时重新核对已冻结的身份，同名版本的文件被替换会阻止继续派发。凭据值不写入记录。
+
+历史实验可以附上当时单独保留的 `sha256sum` 记录。文件内的相对路径从仓库根目录解析。历史实验缺少同期证据时只展示原配置声明。
+
+```bash
+uv run agent-eval provenance <experiment-dir> --build-hashes <historical-checksums>
+uv run agent-eval report <experiment-dir> --provenance <provenance-manifest.json>
+```
