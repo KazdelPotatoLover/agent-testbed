@@ -126,11 +126,35 @@ def score(
 def report(
     experiment: ExperimentPath,
     score_batch: Annotated[Path | None, typer.Option(exists=True, dir_okay=False)] = None,
+    observations: Annotated[Path | None, typer.Option(exists=True, dir_okay=False)] = None,
 ) -> None:
     """Create a new report that pins a scoring batch (latest batch by default)."""
     from agent_testbed.reports import report_experiment
 
-    _perform(lambda: {"report": str(report_experiment(experiment, score_batch) / "summary.md")})
+    _perform(
+        lambda: {
+            "report": str(
+                report_experiment(experiment, score_batch, observations=observations) / "summary.md"
+            )
+        }
+    )
+
+
+@app.command()
+def observe(
+    experiment: ExperimentPath,
+    model_audit: Annotated[Path, typer.Option(exists=True, dir_okay=False)],
+) -> None:
+    """Import a recorded model gateway journal and produce an offline report."""
+    from agent_testbed.observations import import_observations
+    from agent_testbed.reports import report_experiment
+
+    def action() -> dict[str, str]:
+        manifest = import_observations(experiment, model_audit)
+        report_root = report_experiment(experiment, observations=manifest)
+        return {"observations": str(manifest), "report": str(report_root / "summary.md")}
+
+    _perform(action)
 
 
 if __name__ == "__main__":

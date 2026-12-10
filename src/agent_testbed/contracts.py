@@ -85,10 +85,19 @@ class Limits(Contract):
     experiment_total_tokens: Literal[0] | None = 0
 
 
+class ModelGatewayProfile(Contract):
+    temperature: float | None = Field(default=None, ge=0, le=2)
+    max_output_tokens: int | None = Field(default=None, ge=1)
+    thinking: Literal["enabled", "disabled"] | None = None
+    request_limit: int | None = Field(default=None, ge=1)
+    reported_token_limit: int | None = Field(default=None, ge=1)
+
+
 class ModelProfile(Contract):
     model: str = Field(min_length=1)
     base_url: str = Field(pattern=r"^https?://[^\s]+$")
     api_key_env: str = Field(pattern=r"^[A-Z_][A-Z0-9_]*$")
+    gateway: ModelGatewayProfile | None = None
 
     @field_validator("base_url")
     @classmethod

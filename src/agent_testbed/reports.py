@@ -21,6 +21,7 @@ from agent_testbed.io import (
     write_json_new,
     write_new,
 )
+from agent_testbed.observations import attempt_observation, read_observations
 
 
 def _md(value: str) -> str:
@@ -156,6 +157,23 @@ def _native_metrics(root: Path, result: RunResult, qualified: float | None) -> d
         elif event["kind"] == "acceptance_response" and "acceptance" in event:
             acceptance.append(event["acceptance"])
     last_acceptance = acceptance[-1] if acceptance else {}
+    confirmations = [
+        event
+        for event in cutoff
+        if event["kind"] == "acceptance_response" and event.get("http_status") == 200
+    ]
+    first_vote = next(
+        (
+            event["at_epoch"]
+            for event in confirmations
+            if event.get("stage", {}).get("confirmations") == 1
+        ),
+        None,
+    )
+    quorum = next(
+        (event for event in confirmations if event.get("acceptance", {}).get("complete")),
+        None,
+    )
     owner_events = [event for event in cutoff if event["kind"] == "delivery_owners"]
     owner_tasks = owner_events[-1]["tasks"] if owner_events else []
     attempts = {
@@ -220,6 +238,12 @@ def _native_metrics(root: Path, result: RunResult, qualified: float | None) -> d
             else None
         ),
         "native_stage_at_end": step,
+        "native_first_vote_seconds": first_vote - started if first_vote is not None else None,
+        "native_acceptance_complete_seconds": (
+            _event_time(quorum.get("stage", {}).get("confirmed_at"), quorum["at_epoch"]) - started
+            if quorum
+            else None
+        ),
         "native_acceptance_confirmed": last_acceptance.get("confirmed"),
         "native_acceptance_required": last_acceptance.get("required"),
         "native_acceptance_stages": last_acceptance.get("stages"),
@@ -247,9 +271,14 @@ def _native_metrics(root: Path, result: RunResult, qualified: float | None) -> d
     }
 
 
-def report_experiment(root: Path, score_batch: Path | None = None) -> Path:
+def report_experiment(
+    root: Path, score_batch: Path | None = None, *, observations: Path | None = None
+) -> Path:
     root = root.resolve()
     manifest = read_json(root / "experiment.json")
+    telemetry = (
+        read_observations(root, observations, manifest["experiment_id"]) if observations else None
+    )
     if score_batch is None:
         batches = list((root / "scores").glob("*/manifest.json"))
         if batches:
@@ -278,6 +307,9 @@ def report_experiment(root: Path, score_batch: Path | None = None) -> Path:
         if sha256_file(path) != entry["sha256"]:
             raise TestbedError("Run result has changed")
         result = RunResult.model_validate(read_json(path))
+        entry_observation = telemetry["attempts"].get(result.attempt_id) if telemetry else None
+        if entry_observation and entry_observation["result_sha256"] != entry["sha256"]:
+            raise TestbedError("Model observation refers to a different result")
         for file, expected_hash in result.evidence_hashes.items():
             if sha256_file(contained_path(path.parent, file)) != expected_hash:
                 raise TestbedError("Run evidence has changed")
@@ -322,6 +354,12 @@ def report_experiment(root: Path, score_batch: Path | None = None) -> Path:
                 "framework_log": result.framework_log,
                 "framework_events": result.framework_events,
                 "score": str(score_and_path[1].relative_to(root)) if score_and_path else None,
+                **attempt_observation(
+                    root, path, result, entry_observation["metrics"] if entry_observation else None
+                ),
+                "native_log_timing": entry_observation.get("native_timing")
+                if entry_observation
+                else None,
                 **submissions,
                 **_native_metrics(root, result, submissions["first_qualified_submission_seconds"]),
             }
@@ -348,6 +386,14 @@ def report_experiment(root: Path, score_batch: Path | None = None) -> Path:
         "experiment_id": manifest["experiment_id"],
         "created_at": now(),
         "config_hash": manifest.get("config_hash"),
+        "observation_import": (
+            {
+                key: telemetry[key]
+                for key in ("audit_sha256", "unmatched_requests", "ambiguous_requests")
+            }
+            if telemetry
+            else None
+        ),
         "mode": (
             "deterministic_mock_only_not_agent_capability_evidence"
             if evaluation_mode == "mock"
@@ -411,6 +457,8 @@ def report_experiment(root: Path, score_batch: Path | None = None) -> Path:
             "experiment_manifest": str(evidence_manifest.relative_to(root)),
             "score_batch": str(score_batch.relative_to(root)) if score_batch else None,
             "score_batch_sha256": sha256_file(score_batch) if score_batch else None,
+            "observations": str(observations.resolve().relative_to(root)) if observations else None,
+            "observations_sha256": sha256_file(observations) if observations else None,
             "score_ids": [row["score_id"] for row in rows],
         },
     )
@@ -449,6 +497,36 @@ def report_experiment(root: Path, score_batch: Path | None = None) -> Path:
             f"| {_md(system)} | {stats['passed']} | {stats['failed']} | {stats['unscored']} "
             f"| {stats['grader_error']} | {stats['model_tokens']} |"
         )
+    if any(row["model_observation"] is not None for row in rows):
+        if observations:
+            link = os.path.relpath(observations.resolve(), report)
+            lines.extend(["", f"[Imported model observation](<{link}>)"])
+        lines += [
+            "",
+            "## Gateway measurements during execution",
+            "",
+            "| System | Runs observed | Requests | With token usage "
+            "| Input | Cached input | Output |",
+            "|---|---:|---:|---:|---:|---:|---:|",
+        ]
+        for system in summary["systems"]:
+            observed = [
+                row["model_observation"]
+                for row in rows
+                if row["system_id"] == system and row["model_observation"] is not None
+            ]
+            totals = []
+            for key in (
+                "requests",
+                "requests_with_usage",
+                "input_tokens",
+                "cached_input_tokens",
+                "output_tokens",
+            ):
+                known = [m[key] for m in observed if m[key] is not None]
+                totals.append(str(sum(known)) if known else "—")
+            lines.append(f"| {_md(system)} | {len(observed)} | {' | '.join(totals)} |")
+        lines += ["", "Token totals include only values reported by the gateway."]
     if any(row["submission_history_complete"] is not None for row in rows):
         lines.extend(
             [

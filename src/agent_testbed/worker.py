@@ -19,7 +19,13 @@ def execute_attempt(request_path: Path) -> None:
     request = WorkerRequest.model_validate(read_json(request_path))
     attempt = request_path.parent
     if request.system:
-        execute_benchmark_attempt(request, attempt)
+        if request.model_profile and request.model_profile.gateway is not None:
+            from agent_testbed.model_gateway import measured_worker
+
+            with measured_worker(request, attempt) as routed_request:
+                execute_benchmark_attempt(routed_request, attempt)
+        else:
+            execute_benchmark_attempt(request, attempt)
         return
     from agent_testbed.backend import execute_inspect
 

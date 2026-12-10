@@ -65,3 +65,14 @@ unshare -Urn bash -c 'ip link set lo up && uv run --no-sync pytest -q tests/test
 验收覆盖正式套件的六道题，包括并行、交接和两种工具故障；另有双框架对称的控制器重启、超时 worker 回收和模型连接断开测试。重启用例核对原尝试和原截止时间，BB 还核对原项目句柄。模型响应由测试脚本提供，用来验证框架和评测链路。
 
 真实模型试跑使用同一配置的获授权端点和凭据引用，也可以在回环地址使用本地推理服务。固定模型快照、推理参数和每题时限后，将练习配置的 suite 与 grading 分别切到正式套件的 `suite.yaml` 和 `grading.yaml`，并设置 `repeats: 3`。先验证同一端点的在途请求终止，再执行 36 项矩阵。
+
+## 模型用量和阶段观测
+
+原生试跑可在 `model_profile` 下增加 `gateway`。该入口支持 OpenAI 兼容的 Chat Completions，按尝试记录模型、请求、错误、断连以及服务端回传的输入、输出和缓存 token。可配置 `temperature`、`max_output_tokens`、`thinking` 和每次尝试的 `request_limit`。可选的 `reported_token_limit` 根据已回传的输入和输出 token 拒绝继续发起请求。达到阈值前已放行的请求仍可完成，累计值可超过阈值。开启阈值时，已结束请求缺少用量也会阻止继续发起。角色取自可识别的任务提示标签。直接连接仍可使用由框架提供的用量。
+
+对已经结束的串行实验，可以离线导入现有入口 JSONL。命令按执行时窗或明确的尝试标识归属请求，并记录无法归属的调用。报告保留导入证据、准备时间、首份提交回执、执行和清理耗时。旧日志中仅有 HTTP 200 的验收记录单独列为响应时点。
+
+```bash
+uv run agent-eval observe <experiment-dir> --model-audit <gateway-audit.jsonl>
+uv run agent-eval report <experiment-dir> --observations <observation-manifest.json>
+```

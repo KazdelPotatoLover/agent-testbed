@@ -158,6 +158,8 @@ def load_experiment(path: Path) -> LoadedExperiment:
         if rule.kind != required_kind:
             raise TestbedError(f"Grader/output kind mismatch: {rule.task_id}")
     config_identity = config.model_dump()
+    if config.model_profile and config.model_profile.gateway is None:
+        config_identity["model_profile"].pop("gateway")
     for profile in config_identity["system_profiles"].values():
         if profile["local_bb"] is None:
             profile.pop("local_bb")
