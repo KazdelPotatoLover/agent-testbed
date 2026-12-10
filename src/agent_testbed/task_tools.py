@@ -12,6 +12,17 @@ from typing import Any
 from agent_testbed.io import TestbedError, canonical, contained_path, read_bytes
 
 MAX_SUBMISSION_BYTES = 1024 * 1024
+SUBMISSION_DESCRIPTION = "Submit all required files with their complete UTF-8 text as values."
+
+
+def submission_files_schema(paths: list[str]) -> dict[str, Any]:
+    """Expose the declared filenames to the model as explicit object properties."""
+    return {
+        "type": "object",
+        "properties": {path: {"type": "string"} for path in paths},
+        "required": paths,
+        "additionalProperties": False,
+    }
 
 
 class TaskToolError(TestbedError):

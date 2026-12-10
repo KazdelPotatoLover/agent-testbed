@@ -4,9 +4,16 @@ import importlib.metadata
 import os
 from pathlib import Path
 
+from pydantic import Field, create_model
+
 from agent_testbed.contracts import Usage, WorkerRequest
 from agent_testbed.io import TestbedError, ensure_json
-from agent_testbed.task_tools import TaskToolError, TaskTools
+from agent_testbed.task_tools import (
+    SUBMISSION_DESCRIPTION,
+    TaskToolError,
+    TaskTools,
+    submission_files_schema,
+)
 
 
 def execute_crewai(request: WorkerRequest, tools: TaskTools, attempt: Path) -> Usage:
@@ -18,6 +25,7 @@ def execute_crewai(request: WorkerRequest, tools: TaskTools, attempt: Path) -> U
 
     from crewai import LLM, Agent, Crew, Process, Task  # type: ignore[import-not-found]
     from crewai.tools import tool  # type: ignore[import-not-found]
+    from crewai.tools.base_tool import Tool  # type: ignore[import-not-found]
     from openai import (
         APIConnectionError,
         AuthenticationError,
@@ -43,9 +51,19 @@ def execute_crewai(request: WorkerRequest, tools: TaskTools, attempt: Path) -> U
 
     profile = request.model_profile
     task = request.task
-    names = ", ".join(output.path for output in task.outputs)
+    output_paths = [output.path for output in task.outputs]
+    names = ", ".join(output_paths)
     read_tool = tool("read_input")(read_input)
-    submit_tool = tool("submit_artifacts")(submit_artifacts)
+    submission_arguments = create_model(
+        "SubmissionArguments",
+        files=(dict[str, str], Field(json_schema_extra=submission_files_schema(output_paths))),
+    )
+    submit_tool = Tool(
+        name="submit_artifacts",
+        description=SUBMISSION_DESCRIPTION,
+        func=submit_artifacts,
+        args_schema=submission_arguments,
+    )
 
     def agent(role: str, objective: str, task_tools: list[object]) -> Agent:
         model = LLM(
