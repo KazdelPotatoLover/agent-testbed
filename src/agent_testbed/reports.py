@@ -144,6 +144,21 @@ def _event_time(value: float | str | None, fallback: float) -> float:
 def _native_metrics(root: Path, result: RunResult, qualified: float | None) -> dict[str, Any]:
     started = result.execution_started_at_epoch
     if result.framework_events is None or started is None:
+        if result.framework_log:
+            path = contained_path(root, result.framework_log)
+            if result.evidence_hashes.get(path.name) == sha256_file(path):
+                log = read_json(path)
+                terminal = log.get("project", {}).get("lifecycle", {}).get("status")
+                if log.get("framework") == "bb" and terminal in {
+                    "succeeded",
+                    "failed",
+                    "cancelled",
+                }:
+                    return {
+                        "native_completed": result.execution_status == "finished"
+                        and terminal == "succeeded",
+                        "native_completion_source": "framework_terminal_snapshot",
+                    }
         return {}
     path = contained_path(root, result.framework_events)
     events = [json.loads(line) for line in read_bytes(path).splitlines()]
@@ -456,11 +471,18 @@ def report_experiment(
     # Pin the exact execution index: subsequent resume must not alter old report evidence.
     evidence_manifest = root / "manifests" / f"{digest(manifest)}.json"
     ensure_json(evidence_manifest, manifest)
-    write_json_new(report / "summary.json", summary)
+    summary_path = report / "summary.json"
+    write_json_new(summary_path, summary)
+    resolved_config = root / "config.resolved.json"
     write_json_new(
         report / "manifest.json",
         {
             "experiment_sha256": sha256_file(evidence_manifest),
+            "summary_sha256": sha256_file(summary_path),
+            "resolved_config": resolved_config.name if resolved_config.is_file() else None,
+            "resolved_config_sha256": (
+                sha256_file(resolved_config) if resolved_config.is_file() else None
+            ),
             "experiment_manifest": str(evidence_manifest.relative_to(root)),
             "score_batch": str(score_batch.relative_to(root)) if score_batch else None,
             "score_batch_sha256": sha256_file(score_batch) if score_batch else None,
@@ -549,7 +571,10 @@ def report_experiment(
                 totals.append(str(sum(known)) if known else "—")
             lines.append(f"| {_md(system)} | {len(observed)} | {' | '.join(totals)} |")
         lines += ["", "Token totals include only values reported by the gateway."]
-    if any(row["submission_history_complete"] is not None for row in rows):
+    if any(
+        row["submission_history_complete"] is not None or row.get("native_completed") is not None
+        for row in rows
+    ):
         lines.extend(
             [
                 "",

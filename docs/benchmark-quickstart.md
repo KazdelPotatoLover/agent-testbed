@@ -87,3 +87,15 @@ uv run agent-eval report <experiment-dir> --observations <observation-manifest.j
 uv run agent-eval provenance <experiment-dir> --build-hashes <historical-checksums>
 uv run agent-eval report <experiment-dir> --provenance <provenance-manifest.json>
 ```
+
+## 配对比较
+
+比较入口使用报告中的 `summary.json`。同一矩阵可省略第二个路径，跨版本对照则传入两份报告。较早报告可用 `report` 原地追加一个带摘要的新版本，已有评分无需重跑。
+
+```bash
+uv run agent-eval compare <report/summary.json> --left-system bb --right-system crewai
+uv run agent-eval compare <baseline/summary.json> <candidate/summary.json> \
+  --left-system bb-fixed --right-system bb-fixed
+```
+
+比较按题目、题目版本和重复编号配对，输出 Markdown、JSON 和 CSV。时限、模型配置、任务定义或评分契约不同会标记为不兼容。缺失的原生结项或首份合格时间保持空值，每个指标都列出可比较的对数。生成比较仅使用现存证据。

@@ -172,5 +172,24 @@ def provenance_command(
     _perform(lambda: {"provenance": str(historical_provenance(experiment, build_hashes))})
 
 
+@app.command()
+def compare(
+    left: Annotated[Path, typer.Argument(exists=True, dir_okay=False)],
+    right: Annotated[Path | None, typer.Argument(exists=True, dir_okay=False)] = None,
+    *,
+    left_system: Annotated[str, typer.Option()],
+    right_system: Annotated[str, typer.Option()],
+    output: Annotated[Path, typer.Option()] = Path("output/comparisons"),
+) -> None:
+    """Compare two systems from one report or from two frozen reports."""
+    from agent_testbed.comparison import compare as paired_compare
+
+    def action() -> dict[str, str]:
+        root = paired_compare(left, right or left, left_system, right_system, output)
+        return {"comparison": str(root), "report": str(root / "summary.md")}
+
+    _perform(action)
+
+
 if __name__ == "__main__":
     app()
