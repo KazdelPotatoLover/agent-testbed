@@ -78,6 +78,9 @@ def test_gateway_applies_policy_accounts_and_keeps_credentials_out_of_journal(
     assert content["stream_options"]["include_usage"] is True
     journal = (tmp_path / JOURNAL).read_bytes()
     assert b"provider-key-private" not in journal and b"## Your task" not in journal
+    assert any(
+        set(json.loads(line)) == {"request", "headers_received_at"} for line in journal.splitlines()
+    )
     calls = _records(journal)
     metrics = model_metrics(calls, 0, float("inf"), source="attempt_gateway")
     assert metrics["requests"] == metrics["denied_requests"] == 1
@@ -88,6 +91,33 @@ def test_gateway_applies_policy_accounts_and_keeps_credentials_out_of_journal(
     ]
     assert metrics["uncached_input_tokens"] == 2
     assert metrics["usage_complete"] is True
+
+
+@pytest.mark.parametrize(
+    ("calls", "observed", "lower_bound", "unfinished"),
+    [
+        ([{"started_at": 8.45}], None, None, 1),
+        (
+            [
+                {"started_at": 10, "finished_at": 20},
+                {"started_at": 15, "headers_received_at": 35},
+                {"started_at": 12, "admitted": False},
+            ],
+            None,
+            20.0,
+            1,
+        ),
+        ([{"started_at": 25, "finished_at": 35}], 5.0, 5.0, 0),
+        ([], 0.0, 0.0, 0),
+    ],
+)
+def test_in_flight_timing_reports_only_supported_intervals(
+    calls, observed, lower_bound, unfinished
+):
+    metrics = model_metrics(calls, 0, 30, source="attempt_gateway")
+    assert metrics["unfinished_requests"] == unfinished
+    assert metrics["observed_in_flight_seconds"] == observed
+    assert metrics["in_flight_lower_bound_seconds"] == lower_bound
 
 
 def test_import_is_offline_and_preserves_missing_usage_and_original_result(tmp_path):
@@ -103,6 +133,8 @@ def test_import_is_offline_and_preserves_missing_usage_and_original_result(tmp_p
     original = result_path.read_bytes()
     result = RunResult.model_validate(read_json(result_path))
     start, end = execution_window(result_path, result)
+    metered_start = start + (end - start) / 4
+    metered_end = start + (end - start) / 2
     audit = tmp_path / "audit.jsonl"
     audit.write_text(
         "\n".join(
@@ -111,8 +143,8 @@ def test_import_is_offline_and_preserves_missing_usage_and_original_result(tmp_p
                 {"request": "before", "started_at": start - 10, "finished_at": start},
                 {
                     "request": "metered",
-                    "started_at": start + (end - start) / 4,
-                    "finished_at": start + (end - start) / 2,
+                    "started_at": metered_start,
+                    "finished_at": metered_end,
                     "status": 200,
                     "usage": {"prompt_tokens": 13, "completion_tokens": 1},
                     "parameters": {"temperature": 0, "unexpected": "not a measurement"},
@@ -131,6 +163,12 @@ def test_import_is_offline_and_preserves_missing_usage_and_original_result(tmp_p
     assert observed["requests"] == 2
     assert observed["usage_complete"] is False and observed["cached_input_tokens"] is None
     assert observed["unfinished_requests"] == 1
+    assert observed["observed_in_flight_seconds"] is None
+    assert observed["in_flight_lower_bound_seconds"] == metered_end - metered_start
+    run = result.run
+    timing_prefix = f"| {run.task_id} | {run.system_id} | {run.repeat_index} | 1 | "
+    markdown = Path(bundle["report"]).read_text(encoding="utf-8")
+    assert timing_prefix + "≥" in markdown or timing_prefix + ">0 |" in markdown
     assert observed["observed_model_parameters"] == [
         {"parameters": {"temperature": 0}, "requests": 1}
     ]

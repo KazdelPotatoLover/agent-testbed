@@ -70,6 +70,8 @@ unshare -Urn bash -c 'ip link set lo up && uv run --no-sync pytest -q tests/test
 
 原生试跑可在 `model_profile` 下增加 `gateway`。该入口支持 OpenAI 兼容的 Chat Completions，按尝试记录模型、请求、错误、断连以及服务端回传的输入、输出和缓存 token。可配置 `temperature`、`max_output_tokens`、`thinking` 和每次尝试的 `request_limit`。可选的 `reported_token_limit` 根据已回传的输入和输出 token 拒绝继续发起请求。达到阈值前已放行的请求仍可完成，累计值可超过阈值。开启阈值时，已结束请求缺少用量也会阻止继续发起。角色取自可识别的任务提示标签。直接连接仍可使用由框架提供的用量。
 
+在途耗时按执行窗口内的请求区间取并集。若有请求缺少结束记录，报告标为未知，并用已结束区间及已收到上游响应头的区间计算可证实的下界。只留下开始时间的请求没有可计算的时长。
+
 对已经结束的串行实验，可以离线导入现有入口 JSONL。命令按执行时窗或明确的尝试标识归属请求，并记录无法归属的调用。报告保留导入证据、准备时间、首份提交回执、执行和清理耗时。旧日志中仅有 HTTP 200 的验收记录单独列为响应时点。
 
 ```bash

@@ -214,6 +214,14 @@ def measured_worker(request: WorkerRequest, attempt: Path) -> Iterator[WorkerReq
                     ) as response:
                         outcome["status"] = response.status_code
                         outcome["headers_received_at"] = time.time()
+                        with gate:
+                            if active:
+                                record(
+                                    {
+                                        "request": row["request"],
+                                        "headers_received_at": outcome["headers_received_at"],
+                                    }
+                                )
                         if not response.is_success:
                             replied = True
                             self.reject(

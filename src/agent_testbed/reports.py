@@ -1,6 +1,7 @@
 """Versioned, evidence-linked JSON/Markdown reports with explicit missing values."""
 
 import json
+import math
 import os
 from collections import Counter
 from datetime import datetime
@@ -571,6 +572,30 @@ def report_experiment(
                 totals.append(str(sum(known)) if known else "—")
             lines.append(f"| {_md(system)} | {len(observed)} | {' | '.join(totals)} |")
         lines += ["", "Token totals include only values reported by the gateway."]
+        lines += [
+            "",
+            "| Task | System | Repeat | Unfinished requests | In flight (s) |",
+            "|---|---|---:|---:|---:|",
+        ]
+        for row in rows:
+            measurement = row["model_observation"]
+            if measurement is None:
+                continue
+            seconds = measurement["observed_in_flight_seconds"]
+            lower_bound = measurement["in_flight_lower_bound_seconds"]
+            timing = _seconds(seconds)
+            if seconds is None and lower_bound is not None:
+                displayed_bound = math.floor(lower_bound * 100) / 100
+                timing = f"≥{_seconds(displayed_bound)}" if displayed_bound else ">0"
+            lines.append(
+                f"| {_md(row['task_id'])} | {_md(row['system_id'])} | {row['repeat_index']} "
+                f"| {measurement['unfinished_requests']} | {timing} |"
+            )
+        lines += [
+            "",
+            "In-flight time merges overlapping requests within the execution window. "
+            "`≥` and `>0` mark measured lower bounds. `—` marks unavailable timing.",
+        ]
     if any(
         row["submission_history_complete"] is not None or row.get("native_completed") is not None
         for row in rows

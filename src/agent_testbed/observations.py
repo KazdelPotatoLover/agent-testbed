@@ -99,11 +99,17 @@ def model_metrics(
         for row in usage
     ]
     cached, cache_count = _total(cache_rows, "cached_tokens")
-    intervals = [
-        (call["started_at"], min(end, finish))
-        for call in admitted
-        if (finish := _time(call.get("finished_at"))) is not None
-    ]
+    intervals = []
+    unfinished = 0
+    for call in admitted:
+        began = call["started_at"]
+        finish = _time(call.get("finished_at"))
+        if finish is None or finish < began:
+            unfinished += 1
+            finish = _time(call.get("headers_received_at"))
+        if finish is not None and finish >= began:
+            intervals.append((began, min(end, finish)))
+    known_seconds = _interval_union(intervals)
     requests_with_usage = sum(
         type(row.get("prompt_tokens")) is int
         and row["prompt_tokens"] >= 0
@@ -136,7 +142,7 @@ def model_metrics(
         ),
         "disconnected_requests": sum("client_disconnected_at" in call for call in admitted),
         "transport_errors": sum("relay_error" in call for call in admitted),
-        "unfinished_requests": len(admitted) - len(intervals),
+        "unfinished_requests": unfinished,
         "requests_with_usage": requests_with_usage,
         "input_tokens": inputs if admitted else 0,
         "output_tokens": outputs if admitted else 0,
@@ -151,7 +157,8 @@ def model_metrics(
         ),
         "requests_with_cache_usage": cache_count,
         "usage_complete": input_count == output_count == len(admitted),
-        "observed_in_flight_seconds": _interval_union(intervals),
+        "observed_in_flight_seconds": None if unfinished else known_seconds,
+        "in_flight_lower_bound_seconds": known_seconds if known_seconds or not unfinished else None,
         "first_request_seconds": min(
             (call["started_at"] - start for call in admitted), default=None
         ),
@@ -183,6 +190,17 @@ def attempt_observation(
         gateway = model_metrics(
             _records(read_bytes(path.with_name(JOURNAL))), start, end, source="attempt_gateway"
         )
+    elif gateway is not None and "in_flight_lower_bound_seconds" not in gateway:
+        # Legacy imports counted only completed intervals. Keep the original import immutable.
+        known_seconds = gateway["observed_in_flight_seconds"]
+        unfinished = gateway["unfinished_requests"]
+        gateway = {
+            **gateway,
+            "observed_in_flight_seconds": None if unfinished else known_seconds,
+            "in_flight_lower_bound_seconds": known_seconds
+            if known_seconds or not unfinished
+            else None,
+        }
     phases = {
         "pre_execution_seconds": max(
             0.0, start - datetime.fromisoformat(result.started_at).timestamp()
